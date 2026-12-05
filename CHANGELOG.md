@@ -2,7 +2,7 @@
 
 All notable changes to Ultrastar Creator Tool. Newest first.
 
-## Unreleased
+## 5.0.1 (2026-12-05)
 
 ### 🎵 OGG export
 - The export page has an **Audio format** choice: MP3 or OGG (Ogg Vorbis, which UltraStar Play and Melody Mania
@@ -12,6 +12,10 @@ All notable changes to Ultrastar Creator Tool. Newest first.
 ### 🪟 Windows
 - The log (`backend.log`) records everything again: on Windows it lost every line with a "→" and stopped completely at
   the first song name with ñ, á or other special characters
+
+### 🔝 Window and hints
+- The app window comes to the front when the app starts: after an update's restart it stayed behind other windows
+- The export page's hints point to the right steps: edited vocals in the editor (Step 3), vocals extracted in Step 1
 
 ### 🎼 BPM and GAP changes
 - Notes moved with the arrow keys (also all notes with Ctrl+A), pasted or changed by a tool no longer jump back when

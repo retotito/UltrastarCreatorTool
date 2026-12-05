@@ -18,6 +18,7 @@ impl Drop for BackendProcess {
 
 /// Copy the backend's output into the log, line by line. A line that isn't UTF-8 is written with "�" for the bytes
 /// it can't read: `lines()` stopped at the first such line, and the log stayed empty from there on (Windows, ñ).
+#[cfg_attr(debug_assertions, allow(dead_code))]   // only built apps start the backend
 fn copy_log_lines(source: impl std::io::Read, mut log: Option<std::fs::File>) {
     use std::io::{BufRead, BufReader, Write};
     let mut reader = BufReader::new(source);
@@ -74,6 +75,14 @@ fn main() {
         .invoke_handler(tauri::generate_handler![stop_backend])
         .manage(BackendProcess(Mutex::new(None)))
         .setup(|app| {
+            // The window in front and active: after the restart of an update it stayed behind other windows (macOS),
+            // so it looked as if nothing happened
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+
             // In debug/dev mode there is no bundled sidecar binary —
             // rely on the manually-started FastAPI backend instead.
             #[cfg(not(debug_assertions))]

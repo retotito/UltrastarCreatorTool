@@ -951,7 +951,7 @@
             {#if hasEditedVocals}
               <span class="asset-value">{baseFilename} [Edited Vocals]{audioExt}</span>
             {:else}
-              <small style="color:#888;font-size:0.72rem">Not available — create edited vocals in Step 4.</small>
+              <small style="color:#888;font-size:0.72rem">Not available — create edited vocals in the editor (Step 3).</small>
             {/if}
           </div>
           <label class="asset-include">
@@ -967,7 +967,7 @@
             {#if editInstrumental}
               <span class="asset-value">{baseFilename} [INSTR]{audioExt}</span>
             {:else}
-              <small style="color:#888;font-size:0.72rem">Not available — run Demucs in Step 2 to generate.</small>
+              <small style="color:#888;font-size:0.72rem">Not available — extract the vocals from the mix in Step 1.</small>
             {/if}
           </div>
           <label class="asset-include">
