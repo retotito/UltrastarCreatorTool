@@ -2,7 +2,7 @@
 
 All notable changes to Ultrastar Creator Tool. Newest first.
 
-## Unreleased
+## 5.0.2 (2026-12-06)
 
 ### 📁 Song folders
 - **Open Song Folder** on the home screen (desktop app): pick a song's folder from your collection, and the app finds
@@ -21,6 +21,11 @@ All notable changes to Ultrastar Creator Tool. Newest first.
 - Lyrics typed in Step 2 just before going home or closing the window, and the artist and title, are saved too
 - An Undo is saved (only Redo was), and so is resetting the metronome downbeats
 - A change made while a save is running is saved next: it used to wait for the next change
+- No "Saving changes…" popup any more: it came with every save and blocked clicks while it was shown
+
+### ⚠ Editor
+- The ⚠ button that goes through possible mistakes (overlapping notes, line breaks inside a note, notes without text)
+  is red: another button style made it grey
 
 ## 5.0.1 (2026-12-05)
 

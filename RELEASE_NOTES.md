@@ -1,10 +1,11 @@
 ### New
-- **OGG export:** choose MP3 or OGG on the export page. OGG (Ogg Vorbis) is what UltraStar Play and Melody Mania recommend
-- **Tooltips on marked notes:** point at a note with a red border to see why it's marked, or at the red dot to see what it means
+- **Open Song Folder:** open a song from your collection by picking its folder. The app finds the .txt, audio, cover and video by itself
+- **Save to:** the export page remembers where your songs go. A song you opened from its folder is saved back into that folder: only the .txt is replaced, everything else there stays as it is
 
 ### Fixed
-- Notes moved with the arrow keys or pasted no longer jump back when you change BPM or GAP
-- On Windows, the log file records everything again, also songs with special characters like ñ or á
-- The app window comes to the front after an update
-- Creating the ZIP or saving an audio file now shows that it's working
-- Two hints on the export page pointed to the wrong step
+- Changes in the editor are saved within 2 seconds, and also when you go back home, close the window or install an update
+- Undo is saved too
+- Lyrics typed in Step 2 just before going home are no longer lost
+- A song can no longer be lost if saving goes wrong at the wrong moment
+- No more "Saving changes…" popup while you edit
+- The ⚠ button for possible mistakes in a song is red, so you see it
