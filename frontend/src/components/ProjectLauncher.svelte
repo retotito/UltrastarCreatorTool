@@ -1,8 +1,9 @@
 <script>
   import { onMount } from 'svelte';
   import { currentStep, sessionId, uploadData, lyricsData, generationResult, resetSession } from '../stores/appStore.js';
-  import { checkHealth, listSessions, deleteSession, importUltrastar, resumeSession, getAudioUrl, inspectYouTube, streamYouTubeImport } from '../services/api.js';
+  import { checkHealth, listSessions, deleteSession, importUltrastar, importSongFolder, resumeSession, getAudioUrl, inspectYouTube, streamYouTubeImport, inTauriApp } from '../services/api.js';
   import { showConfirm } from '../stores/dialogStore.js';
+  import { open as openDialog } from '@tauri-apps/plugin-dialog';
   import StorageManager from './StorageManager.svelte';
   import TransferModal from './TransferModal.svelte';
   import { isDuet, singerNames, chartHeaders } from '../lib/ultrastar.js';
@@ -242,28 +243,7 @@
     try {
       const data = await importUltrastar(importTxtFile, importMixFile, importVocalFile, importDownloaded?.sessionId || '');
       importDownloaded = null;   // the session is the imported song now
-      sessionId.set(data.session_id);
-      const hasVocals = !!data.has_vocals;
-      const hasOriginal = !!data.has_original;
-      uploadData.set({
-        filename: data.filename,
-        hasVocals,
-        vocalsFilename: data.vocals_filename || null,
-        hasOriginal,
-        vocalUrl: hasVocals ? getAudioUrl(data.session_id, 'vocals') : (hasOriginal ? getAudioUrl(data.session_id, 'original') : null),
-      });
-      lyricsData.set({
-        text: data.lyrics || '',
-        artist: data.artist || '',
-        title: data.title || '',
-        language: data.language || 'en',
-        syllableCount: data.syllable_count || 0,
-        lineCount: data.line_count || 0,
-        preview: [],
-      });
-      generationResult.set(data.result || {});
-      resetEditorState(data.session_id);
-      currentStep.set(4); // Go straight to editor
+      openImported(data);
     } catch (e) {
       const msg = e.message || 'Import failed';
       // Show .txt-related errors inline on the txt slot
@@ -276,6 +256,63 @@
       }
     } finally {
       importing = false;
+    }
+  }
+
+  /** An imported song (from files or a song folder) opens in the editor. */
+  function openImported(data) {
+    sessionId.set(data.session_id);
+    const hasVocals = !!data.has_vocals;
+    const hasOriginal = !!data.has_original;
+    uploadData.set({
+      filename: data.filename,
+      hasVocals,
+      vocalsFilename: data.vocals_filename || null,
+      hasOriginal,
+      vocalUrl: hasVocals ? getAudioUrl(data.session_id, 'vocals') : (hasOriginal ? getAudioUrl(data.session_id, 'original') : null),
+    });
+    lyricsData.set({
+      text: data.lyrics || '',
+      artist: data.artist || '',
+      title: data.title || '',
+      language: data.language || 'en',
+      syllableCount: data.syllable_count || 0,
+      lineCount: data.line_count || 0,
+      preview: [],
+    });
+    generationResult.set(data.result || {});
+    resetEditorState(data.session_id);
+    currentStep.set(4); // Go straight to editor
+  }
+
+  // ── Open a song folder (desktop app: the folder dialog gives its path) ──
+  const SONG_FOLDER_KEY = 'song_folder_parent';   // the folder the last song folder was in: the collection
+  let folderOpening = false;
+  let folderError = '';
+  let folderChoice = null;   // {folder, txts}: the folder has several songs, the user picks one
+
+  async function openSongFolder() {
+    folderError = '';
+    let start;
+    try { start = localStorage.getItem(SONG_FOLDER_KEY) || undefined; } catch { /* no storage */ }
+    const folder = await openDialog({ directory: true, defaultPath: start, title: 'Open a song folder' });
+    if (!folder) return;
+    const parent = folder.slice(0, Math.max(folder.lastIndexOf('/'), folder.lastIndexOf('\\')));
+    try { if (parent) localStorage.setItem(SONG_FOLDER_KEY, parent); } catch { /* remembered until the app closes */ }
+    await importFolder(folder);
+  }
+
+  async function importFolder(folder, txt = '') {
+    folderChoice = null;
+    folderOpening = true;
+    try {
+      const data = await importSongFolder(folder, txt);
+      if (data.status === 'choose') folderChoice = { folder, txts: data.txts };
+      else openImported(data);
+    } catch (e) {
+      folderError = (e.message || 'Could not open the folder').replace(/^API error \d+:\s*/, '');
+    } finally {
+      folderOpening = false;
     }
   }
 
@@ -337,6 +374,17 @@
       <p>Upload audio + lyrics and generate an Ultrastar song from scratch</p>
     </button>
 
+    <!-- Open a song folder: the .txt, audio and pictures are found from the .txt (desktop app only: a browser gives no
+         folder paths) -->
+    {#if inTauriApp}
+      <button class="card card-folder" on:click={openSongFolder} disabled={!backendOnline || folderOpening}>
+        <div class="card-icon">{folderOpening ? '⏳' : '📁'}</div>
+        <h3>{folderOpening ? 'Opening…' : 'Open Song Folder'}</h3>
+        <p>Pick a song's folder from your collection: the app finds the .txt, audio, cover and video in it</p>
+        <span class="card-hint">save it back there when you're done</span>
+      </button>
+    {/if}
+
     <!-- Import Existing -->
     <button class="card card-import" on:click={toggleImportPanel} disabled={!backendOnline || importing}>
       <div class="card-icon">{importing ? '⏳' : '📂'}</div>
@@ -345,6 +393,23 @@
       <span class="card-hint">{showImportPanel ? 'click to close' : 'click to select files'}</span>
     </button>
   </div>
+
+  {#if folderError}
+    <p class="folder-error">{folderError}</p>
+  {/if}
+
+  {#if folderChoice}
+    <div class="folder-choice-overlay" role="presentation" on:click|self={() => folderChoice = null}>
+      <div class="folder-choice" role="dialog" aria-label="Which song?">
+        <h3>This folder has {folderChoice.txts.length} songs</h3>
+        <p>Which one do you want to open?</p>
+        {#each folderChoice.txts as txt}
+          <button class="folder-choice-btn" on:click={() => importFolder(folderChoice.folder, txt)}>📄 {txt}</button>
+        {/each}
+        <button class="folder-choice-cancel" on:click={() => folderChoice = null}>Cancel</button>
+      </div>
+    </div>
+  {/if}
 
   {#if showImportPanel}
     <div class="import-panel">
@@ -571,7 +636,7 @@
 
   .cards {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 1rem;
     margin-bottom: 1.5rem;
     padding: 4px;
@@ -931,5 +996,25 @@
   .session-delete:hover {
     color: #ef5350;
     background: rgba(239, 83, 80, 0.1);
+  }
+  .folder-error { color: #ff8a80; text-align: center; margin: -0.5rem 0 1rem; }
+  .folder-choice-overlay {
+    position: fixed; inset: 0; z-index: 2000; background: rgba(0, 0, 0, .6);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .folder-choice {
+    background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 1.5rem; width: min(480px, 90vw);
+    display: flex; flex-direction: column; gap: 0.5rem;
+  }
+  .folder-choice h3 { margin: 0; color: #e0e0e0; }
+  .folder-choice p { margin: 0 0 0.5rem; color: #8b949e; }
+  .folder-choice-btn {
+    text-align: left; padding: 0.6rem 0.8rem; background: #0d1117; color: #e0e0e0; border: 1px solid #30363d;
+    border-radius: 8px; cursor: pointer; overflow-wrap: anywhere;
+  }
+  .folder-choice-btn:hover { border-color: #4fc3f7; background: #1a2a3e; }
+  .folder-choice-cancel {
+    margin-top: 0.5rem; align-self: flex-end; background: none; border: 1px solid #444; color: #ccc; border-radius: 6px;
+    padding: 0.4rem 0.9rem; cursor: pointer;
   }
 </style>

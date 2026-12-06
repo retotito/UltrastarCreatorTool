@@ -64,12 +64,14 @@ What the app can do, in full. The short version is in the [README](../../README.
 - **Project launcher** — create, open, rename, and delete song projects
 - **Session persistence** — projects survive server restarts
 - **Import** — existing charts with their duets, video link and notes kept; USDB's pitches are converted automatically
+- **Open song folder** (desktop app) — pick a song's folder from your collection; the app finds the `.txt` and the audio, vocals, instrumental, cover and video its headers name (`services/song_folder.py`). A folder with several `.txt` files asks which one. The picker starts where the last song folder was
 - **YouTube link** — instead of uploading a file: audio, artist, title and language come from the video
 
 ## Export
 - **Song Assets** — attach a cover image (480×480), background image (1920×1080), and video filename to the song; both images go through an interactive **crop tool** (pan + zoom) before upload
 - **Asset headers** — `#COVER`, `#BACKGROUND`, `#VIDEO`, `#VIDEOGAP` are written into the Ultrastar `.txt` automatically whenever an asset is saved
-- **Export to folder** — choose a location; the app writes `Artist - Title/` with the `.txt`, audio, images and the extras you ticked, ready for a game
+- **Export to folder** — the **Save to** location (desktop app) is remembered; the app writes `Artist - Title/` in it with the `.txt`, audio, images and the extras you ticked, ready for a game
+- **Save to song folder** — a song opened from its folder is saved back there by default: the `.txt` under its own name (the app keeps a copy of the original), plus ticked files the folder doesn't have yet. Audio, cover and video already there aren't written again, other files aren't touched, and the `.txt` keeps naming them (a USDB `#VIDEO:v=…` stays). If another program changed the `.txt` meanwhile, the app asks before replacing it
 - **Audio format** — MP3 (plays in every game) or OGG (Ogg Vorbis, recommended by UltraStar Play and Melody Mania) for the full mix, vocals and instrumental; the `.txt`'s `#MP3`, `#VOCALS` and `#INSTRUMENTAL` name the chosen files. The choice is remembered; the USDB `.txt` always says `.mp3`
 - **USDB `.txt`** — for uploading to [USDB](https://usdb.animux.de): Windows line endings, `#VIDEO:v=<YouTube id>`, pitches relative to C4
 - **Video** — download the song's YouTube video (up to 1080p), on its own or in the song folder

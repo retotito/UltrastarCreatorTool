@@ -179,6 +179,23 @@ export async function exportToFolder(sessionId, folder, include, replace = false
   return request('POST', `/export-folder/${sessionId}`, { folder, include, replace, audio_format: audioFormat });
 }
 
+/** Open a song folder on this computer (the app's folder dialog). With several .txt files and no `txt`:
+ * {status: 'choose', txts}; else the same answer as importUltrastar. */
+export async function importSongFolder(folder, txt = '') {
+  return request('POST', '/import-folder', { folder, txt });
+}
+
+/** The folder a song was opened from: {path, txt, exists, files: {kind: name}, changed: [kinds]}, or {path: null}. */
+export async function getSongFolder(sessionId) {
+  return request('GET', `/song-folder/${sessionId}`, null, false, true);
+}
+
+/** Save the song back into its own folder: the .txt under its name and the ticked files the folder doesn't have yet.
+ * Fails with "API error 409" when the folder's .txt changed outside the app, unless `force`. */
+export async function exportToSongFolder(sessionId, include, audioFormat = 'mp3', force = false) {
+  return request('POST', `/export-song-folder/${sessionId}`, { include, audio_format: audioFormat, force });
+}
+
 /** Save one file of the song at `path`. `kind`: txt, usdb, midi, summary, vocals, edited, instrumental, original, cover,
  * background, video, zip. Audio files and the .txt's audio names are in `audioFormat`: 'mp3' or 'ogg'. */
 export async function exportToFile(sessionId, kind, path, include = {}, audioFormat = 'mp3') {

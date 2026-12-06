@@ -1489,40 +1489,13 @@ def _normalize_audio_to_mp3(file_path: str, orig_filename: str) -> tuple[str, st
     return file_path, orig_filename
 
 
-@app.post("/api/import")
-async def import_ultrastar(
-    txt_file: UploadFile = File(...),
-    audio_file: UploadFile = File(None),
-    vocal_file: UploadFile = File(None),
-    session_id: str = Form(""),
-):
-    """Import an existing Ultrastar song (.txt + optional audio files) into a new session.
-
-    Accepts:
-        txt_file: Required — Ultrastar .txt with notes
-        audio_file: Optional — full mix audio
-        vocal_file: Optional — isolated vocals audio
-        session_id: Optional — a session whose full mix was just downloaded from YouTube (the import's mix
-            then; the session becomes the imported song)
-    At least one audio file must be provided.
-
-    Parses the Ultrastar .txt to extract notes, BPM, GAP, and metadata.
-    Creates a session with a pre-populated result so the editor opens directly.
-    """
+def _parse_import_txt(txt_content: str) -> tuple:
+    """An imported .txt read for the app: (content, parsed, metadata). Raises HTTPException with what's wrong."""
     from services.reference_comparison import parse_ultrastar_file
-    import librosa
-
-    downloaded = sessions.get(session_id) if session_id else None
-    if session_id and not downloaded:
-        raise HTTPException(status_code=404, detail="Session not found")
-    downloaded_mix = downloaded.get("original_audio") if downloaded else None
-    if not audio_file and not vocal_file and not downloaded_mix:
-        raise HTTPException(status_code=400, detail="At least one audio file is required (mix or vocals)")
-
     # Read .txt content; relative pitches (USDB: C4 = 0) as MIDI numbers like the app's own charts (C4 = 60)
     from services.ultrastar import strip_added_hyphens, to_midi_pitches
     # One line ending inside the app: a CRLF file written with newline="\r\n" below would get \r\r\n, read as blank lines
-    txt_content = (await txt_file.read()).decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    txt_content = txt_content.replace("\r\n", "\n").replace("\r", "\n")
     txt_content = strip_added_hyphens(txt_content)
     txt_content, pitches_shifted = to_midi_pitches(txt_content)
     if pitches_shifted:
@@ -1553,31 +1526,21 @@ async def import_ultrastar(
     year = headers.get("YEAR", "")
     edition = headers.get("EDITION", "")
 
-    # Save audio files
-    session_id = session_id if downloaded else str(uuid.uuid4())[:8]
-    session_dir = os.path.join(UPLOAD_DIR, session_id)
-    os.makedirs(session_dir, exist_ok=True)
+    return txt_content, parsed, {"bpm": bpm, "gap_ms": gap_ms, "headers": headers, "artist": artist, "title": title,
+                                 "language": language, "language2": language2, "genre": genre, "year": year,
+                                 "edition": edition}
 
-    original_path = downloaded_mix if downloaded_mix and not audio_file else None
-    vocal_path = None
-    duration_path = original_path  # whichever audio we use to measure duration
 
-    if audio_file:
-        original_path = os.path.join(session_dir, audio_file.filename)
-        audio_bytes = await audio_file.read()
-        with open(original_path, "wb") as f:
-            f.write(audio_bytes)
-        original_path, _ = _normalize_audio_to_wav(original_path, audio_file.filename)
-        duration_path = original_path
-
-    if vocal_file:
-        vocal_path = os.path.join(session_dir, vocal_file.filename)
-        vocal_bytes = await vocal_file.read()
-        with open(vocal_path, "wb") as f:
-            f.write(vocal_bytes)
-        vocal_path, _ = _normalize_audio_to_wav(vocal_path, vocal_file.filename)
-        if not duration_path:
-            duration_path = vocal_path
+def _finish_import(session_id: str, txt_content: str, parsed: dict, meta: dict, original_path: Optional[str],
+                   vocal_path: Optional[str], downloaded: Optional[dict], display_filename: str,
+                   extra: Optional[dict] = None) -> dict:
+    """Make the imported song's session, the audio already in its upload folder. `extra`: more session fields (the song
+    folder it came from, its cover). Returns the import's answer for the app."""
+    import librosa
+    bpm, gap_ms, headers = meta["bpm"], meta["gap_ms"], meta["headers"]
+    artist, title, language, language2 = meta["artist"], meta["title"], meta["language"], meta["language2"]
+    genre, year, edition = meta["genre"], meta["year"], meta["edition"]
+    duration_path = original_path or vocal_path
 
     # Get audio duration
     try:
@@ -1650,6 +1613,7 @@ async def import_ultrastar(
         },
     }
     session.update(video_assets_from_headers(headers))
+    session.update(extra or {})
     if downloaded:  # the mix came from YouTube: keep the link (#YOUTUBE) and the video's cover
         for key in ("youtube_url", "youtube_thumbnail", "filename"):
             if downloaded.get(key):
@@ -1663,9 +1627,6 @@ async def import_ultrastar(
 
     has_vocals = vocal_path is not None
     has_original = original_path is not None
-    # Use the first available filename for display
-    display_filename = (audio_file.filename if audio_file else os.path.basename(original_path) if original_path
-                        else vocal_file.filename)
 
     log_step("IMPORT", f"Imported '{artist} - {title}' as session {session_id} "
              f"({len(syllable_timings)} notes, BPM={bpm}, GAP={gap_ms}ms, "
@@ -1691,6 +1652,212 @@ async def import_ultrastar(
         "duet": parsed["duet"],
         "result": session["result"],
     }
+
+
+@app.post("/api/import")
+async def import_ultrastar(
+    txt_file: UploadFile = File(...),
+    audio_file: UploadFile = File(None),
+    vocal_file: UploadFile = File(None),
+    session_id: str = Form(""),
+):
+    """Import an existing Ultrastar song (.txt + optional audio files) into a new session.
+
+    Accepts:
+        txt_file: Required — Ultrastar .txt with notes
+        audio_file: Optional — full mix audio
+        vocal_file: Optional — isolated vocals audio
+        session_id: Optional — a session whose full mix was just downloaded from YouTube (the import's mix
+            then; the session becomes the imported song)
+    At least one audio file must be provided.
+
+    Parses the Ultrastar .txt to extract notes, BPM, GAP, and metadata.
+    Creates a session with a pre-populated result so the editor opens directly.
+    """
+    downloaded = sessions.get(session_id) if session_id else None
+    if session_id and not downloaded:
+        raise HTTPException(status_code=404, detail="Session not found")
+    downloaded_mix = downloaded.get("original_audio") if downloaded else None
+    if not audio_file and not vocal_file and not downloaded_mix:
+        raise HTTPException(status_code=400, detail="At least one audio file is required (mix or vocals)")
+
+    txt_content, parsed, meta = _parse_import_txt((await txt_file.read()).decode("utf-8-sig", errors="replace"))
+
+    # Save audio files
+    session_id = session_id if downloaded else str(uuid.uuid4())[:8]
+    session_dir = os.path.join(UPLOAD_DIR, session_id)
+    os.makedirs(session_dir, exist_ok=True)
+
+    original_path = downloaded_mix if downloaded_mix and not audio_file else None
+    vocal_path = None
+
+    if audio_file:
+        original_path = os.path.join(session_dir, audio_file.filename)
+        audio_bytes = await audio_file.read()
+        with open(original_path, "wb") as f:
+            f.write(audio_bytes)
+        original_path, _ = _normalize_audio_to_wav(original_path, audio_file.filename)
+
+    if vocal_file:
+        vocal_path = os.path.join(session_dir, vocal_file.filename)
+        vocal_bytes = await vocal_file.read()
+        with open(vocal_path, "wb") as f:
+            f.write(vocal_bytes)
+        vocal_path, _ = _normalize_audio_to_wav(vocal_path, vocal_file.filename)
+
+    display_filename = (audio_file.filename if audio_file else os.path.basename(original_path) if original_path
+                        else vocal_file.filename)
+    return _finish_import(session_id, txt_content, parsed, meta, original_path, vocal_path, downloaded, display_filename)
+
+
+# The session fields of the files a song folder gave the app (copies in the upload folder), by export kind
+_FOLDER_KIND_FIELDS = {"original": "original_audio", "vocals": "vocal_audio", "instrumental": "instrumental_audio",
+                       "cover": "cover_file", "background": "bgimage_file"}
+
+
+@app.post("/api/import-folder")
+async def import_song_folder(request: Request):
+    """Open a song folder on this computer (from the app's folder dialog): its .txt and the files the .txt names. The
+    audio and pictures are copied into the app; the folder itself isn't changed. With several .txt files and none
+    chosen in `txt`: {"status": "choose", "txts": [...]}."""
+    import asyncio
+    from services.song_folder import SongFolderError, folder_files, read_txt, song_txts, source_info
+    _require_this_app(request)
+    body = await request.json()
+    folder = str(body.get("folder") or "")
+    try:
+        txts = song_txts(folder)
+    except SongFolderError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    txt = str(body.get("txt") or "")
+    if not txt:
+        if len(txts) > 1:
+            return {"status": "choose", "folder": folder, "txts": txts}
+        txt = txts[0]
+    if txt not in txts:
+        raise HTTPException(status_code=400, detail=f"{txt} isn't in this folder")
+
+    raw = read_txt(os.path.join(folder, txt))
+    txt_content, parsed, meta = _parse_import_txt(raw)
+    source = source_info(folder, txt, raw)
+    found = folder_files(folder, source["headers"])
+    if not found.get("original") and not found.get("vocals"):
+        named = source["headers"].get("MP3") or source["headers"].get("AUDIO")
+        raise HTTPException(status_code=400, detail=f"The song's audio isn't in the folder{f' ({named})' if named else ''}.")
+
+    session_id = str(uuid.uuid4())[:8]
+    session_dir = os.path.join(UPLOAD_DIR, session_id)
+    os.makedirs(session_dir, exist_ok=True)
+
+    def copy_in(kind, normalize):
+        src = found.get(kind)
+        if not src:
+            return None
+        if kind in ("cover", "background") and os.path.splitext(src)[1].lower() not in (".jpg", ".jpeg"):
+            return None   # the export names pictures .jpg; another format stays in the folder only
+        dst = os.path.join(session_dir, os.path.basename(src))
+        shutil.copyfile(src, dst)
+        return _normalize_audio_to_wav(dst, os.path.basename(src))[0] if normalize else dst
+
+    def copy_all():
+        return {kind: copy_in(kind, kind in ("original", "vocals")) for kind in _FOLDER_KIND_FIELDS}
+    copies = await asyncio.to_thread(copy_all)
+    source["imported"] = {kind: path for kind, path in copies.items() if path}   # to see later what changed in the app
+    extra = {"source_folder": source}
+    for kind in ("instrumental", "cover", "background"):
+        if copies.get(kind):
+            extra[_FOLDER_KIND_FIELDS[kind]] = copies[kind]
+    display = os.path.basename(found.get("original") or found["vocals"])
+    answer = _finish_import(session_id, txt_content, parsed, meta, copies.get("original"), copies.get("vocals"), None,
+                            display, extra)
+    log_step("IMPORT", f"Session {session_id}: from the song folder {folder} ({txt}; {', '.join(sorted(found))})")
+    return answer
+
+
+def _changed_folder_kinds(session: dict) -> set:
+    """The song folder's files the user replaced in the app (new vocals, another cover): written back, not skipped."""
+    imported = (session.get("source_folder") or {}).get("imported") or {}
+    return {kind for kind, field in _FOLDER_KIND_FIELDS.items()
+            if kind in imported and session.get(field) and os.path.abspath(session[field]) != os.path.abspath(imported[kind])}
+
+
+@app.get("/api/song-folder/{session_id}")
+async def song_folder_info(session_id: str):
+    """The folder the song was opened from, for the export page: {path, txt, files (kind → name), changed (kinds)}, or
+    {path: null} for a song made in the app or imported from single files."""
+    session = sessions.get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    source = session.get("source_folder")
+    if not source:
+        return {"path": None}
+    return {"path": source["path"], "txt": source["txt"], "exists": os.path.isdir(source["path"]),
+            "files": source.get("files") or {}, "changed": sorted(_changed_folder_kinds(session))}
+
+
+@app.post("/api/export-song-folder/{session_id}")
+async def export_into_song_folder(session_id: str, request: Request):
+    """Save the song back into the folder it was opened from (services/song_folder.py): the .txt under its name (a copy
+    of the original is kept in the app), the ticked files the folder doesn't have yet or that changed in the app.
+    Every other file stays. 409 when the folder's .txt changed outside the app, unless `force`."""
+    import asyncio
+    from services.song_folder import (FolderChanged, SongFolderError, check_unchanged, file_hash, keep_original,
+                                      txt_for_folder, write_into_folder, write_txt)
+    from services.song_export import ExportTargetError
+    _require_this_app(request)
+    session = sessions.get(session_id)
+    if not session or not session.get("result"):
+        raise HTTPException(status_code=404, detail="No files generated yet")
+    source = session.get("source_folder")
+    if not source:
+        raise HTTPException(status_code=400, detail="This song wasn't opened from a song folder")
+    body = await request.json()
+
+    def work():
+        if not body.get("force"):
+            check_unchanged(source)
+        present, changed = source.get("files") or {}, _changed_folder_kinds(session)
+        include = {k: bool(v) for k, v in (body.get("include") or {}).items()}
+        for kind in present:   # already in the folder: not made at all (encoding the mix again takes a while)
+            if kind not in changed:
+                include[kind] = False
+        files, temps = _export_files(session, include, str(body.get("audio_format") or "mp3"))
+        try:
+            txt = next((content for kind, _, content in files if kind == "txt"), None)
+            if txt is None:
+                raise SongFolderError("The song's .txt is missing in the app")
+            to_write, names = [], {}
+            for kind, name, content in files:
+                if kind == "txt" or (kind in present and kind not in changed):
+                    continue   # already in the folder
+                if kind in present:   # replaced in the app: under the folder's name, with this export's extension
+                    name = os.path.splitext(present[kind])[0] + os.path.splitext(name)[1]
+                to_write.append((name, content))
+                names[kind] = name
+            text = txt_for_folder(txt.decode("utf-8"), source, names)
+            keep_original(source, os.path.join(UPLOAD_DIR, session_id, "original-txt"))
+            write_into_folder(source["path"], to_write)
+            path = write_txt(source["path"], source["txt"], text)
+        finally:
+            for temp in temps:
+                _safe_unlink(temp)
+        # What is in the folder now counts as unchanged, and the .txt as the one the app wrote
+        source["txt_hash"] = file_hash(path)
+        for kind, name in names.items():
+            source.setdefault("files", {})[kind] = name
+            field = _FOLDER_KIND_FIELDS.get(kind)
+            if field and session.get(field):
+                source.setdefault("imported", {})[kind] = session[field]
+        save_session(session_id)
+        return path, [source["txt"]] + list(names.values())
+    try:
+        path, written = await asyncio.to_thread(work)
+    except FolderChanged as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except (SongFolderError, ExportTargetError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    log_step("EXPORT", f"Session {session_id}: saved into its song folder {source['path']}: {', '.join(written)}")
+    return {"status": "ok", "path": source["path"], "written": written}
 
 
 # ────────────────────────────────────────────────────────────
@@ -1935,14 +2102,14 @@ def _export_files(session: dict, include: dict, audio_format: str = "mp3") -> tu
         path, ext = mp3(instrumental)
         files.append(("instrumental", f"{base} [INSTR]{ext}", path))
     original = existing(session.get("original_audio"))
-    if original:
+    if original and include.get("original", True):   # off only when saving into the song's own folder
         path, ext = mp3(original)
         files.append(("original", f"{base}{ext}", path))
     cover = existing(session.get("cover_file"))
-    if cover:
+    if cover and include.get("cover", True):
         files.append(("cover", f"{base} [CO].jpg", cover))
     background = existing(session.get("bgimage_file"))
-    if background:
+    if background and include.get("background", True):
         files.append(("background", f"{base} [BG].jpg", background))
     video = _video_file(session)
     if video and include.get("video", True):

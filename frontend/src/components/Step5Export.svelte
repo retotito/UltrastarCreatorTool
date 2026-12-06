@@ -2,7 +2,8 @@
   import { sessionId, generationResult, errorMessage, isProcessing, lyricsData, uploadData, currentStep } from '../stores/appStore.js';
   import { getDownloadUrl, getAudioUrl, getExportAudioUrl, updateMetadata, getDownloadZipUrl,
            uploadCover, getCoverUrl, deleteCover, uploadBgImage, getBgImageUrl, deleteBgImage, saveAssetsMeta, getAssetsMeta,
-           getEditorData, streamYouTubeVideo, deleteYouTubeVideo, getDownloadVideoUrl, exportToFolder, exportToFile, inTauriApp } from '../services/api.js';
+           getEditorData, streamYouTubeVideo, deleteYouTubeVideo, getDownloadVideoUrl, exportToFolder, exportToFile, inTauriApp,
+           getSongFolder, exportToSongFolder } from '../services/api.js';
   import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
   import { showConfirm } from '../stores/dialogStore.js';
   import TransferModal from './TransferModal.svelte';
@@ -141,6 +142,7 @@
 
   async function loadExistingAssets() {
     checkChart();
+    loadSongFolder();
     // Probe cover
     try {
       const r = await fetch(getCoverUrl($sessionId));
@@ -464,6 +466,45 @@
     try { localStorage.setItem(EXPORT_FOLDER_KEY, folder); } catch { /* the choice lasts until the app closes */ }
   }
 
+  // Where "Export" writes (desktop app). A song opened from its folder: that folder, and the song is saved back into
+  // it (only the .txt and files the folder doesn't have yet; everything else there stays). Other songs: the folder of
+  // the last export, a folder "Artist - Title" is made inside it.
+  let songFolder = null;      // {path, txt, exists, files: {kind: name}, changed: [kinds]} or null
+  let exportLocation = lastExportFolder;
+  let locationTouched = false;   // the user picked a location: loading the song folder doesn't override it
+  $: intoSongFolder = !!(songFolder?.path && songFolder.exists && exportLocation === songFolder.path);
+
+  const samePath = (a, b) => a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase();
+
+  async function loadSongFolder() {
+    if (!inTauriApp) return;
+    try {
+      const info = await getSongFolder($sessionId);
+      songFolder = info?.path ? info : null;
+    } catch { songFolder = null; }
+    if (!locationTouched) exportLocation = songFolder?.exists ? songFolder.path : lastExportFolder;
+  }
+
+  async function chooseLocation() {
+    const folder = await openDialog({ directory: true, defaultPath: exportLocation || lastExportFolder || undefined,
+                                      title: 'Where should the song go?' });
+    if (!folder) return;
+    exportLocation = folder;
+    locationTouched = true;
+  }
+
+  function useSongFolder() {
+    exportLocation = songFolder.path;
+    locationTouched = true;
+  }
+
+  /** What saving into the song's own folder leaves as it is: the files the folder has, unless changed in the app. */
+  const FOLDER_KIND_LABELS = { original: 'audio', vocals: 'vocals', instrumental: 'instrumental', cover: 'cover',
+                               background: 'background', video: 'video' };
+  $: keptInFolder = songFolder
+    ? Object.keys(songFolder.files || {}).filter(k => !(songFolder.changed || []).includes(k)).map(k => FOLDER_KIND_LABELS[k] || k)
+    : [];
+
   // MP3 plays in every game; UltraStar Play and Melody Mania recommend Ogg Vorbis. Remembered for all songs.
   const AUDIO_FORMAT_KEY = 'export_audio_format';
   let audioFormat = 'mp3';
@@ -481,8 +522,9 @@
   async function saveWithDialog(kind, name) {
     if (!inTauriApp) return null;
     errorMessage.set('');
-    const sep = lastExportFolder.includes('\\') ? '\\' : '/';
-    const path = await saveDialog({ defaultPath: lastExportFolder ? `${lastExportFolder}${sep}${name}` : name });
+    const start = exportLocation || lastExportFolder;   // the "Save to" location
+    const sep = start.includes('\\') ? '\\' : '/';
+    const path = await saveDialog({ defaultPath: start ? `${start}${sep}${name}` : name });
     if (!path) return false;
     if (SLOW_KINDS.has(kind)) exportBusy = { title: busyTitle(kind), status: name };
     try {
@@ -502,11 +544,17 @@
    * last location. A browser has no dialog: the backend uses Downloads. */
   async function exportFolder() {
     errorMessage.set('');
+    if (intoSongFolder) return saveIntoSongFolder();
     if (zipIncludeVideo && !(await ensureVideo())) return;
-    const folder = inTauriApp
-      ? await openDialog({ directory: true, defaultPath: lastExportFolder || undefined, title: 'Export the song folder into…' })
-      : '';
+    // No location yet (first export): ask once, then it is remembered
+    if (inTauriApp && !exportLocation) await chooseLocation();
+    const folder = inTauriApp ? exportLocation : '';
     if (inTauriApp && !folder) return;
+    // The folder it would make is the song's own folder (the collection was chosen): replacing it would remove the
+    // video, pictures and files of other programs there, so save into it instead
+    if (songFolder?.exists && samePath(`${folder}${folder.includes('\\') ? '\\' : '/'}${getBaseFilename()}`, songFolder.path)) {
+      return saveIntoSongFolder();
+    }
     exportBusy = { title: 'Exporting the song folder', status: `${getBaseFilename()}…` };
     try {
       let result;
@@ -525,6 +573,36 @@
       notifyDownload(`✓ Exported to ${result.path}`);
     } catch (e) {
       errorMessage.set(e.message);
+    } finally {
+      exportBusy = null;
+    }
+  }
+
+  /** Back into the folder the song was opened from: the .txt (a copy of the original stays in the app) and the ticked
+   * files the folder doesn't have yet. Asks first when the .txt there was changed by another program meanwhile. */
+  // Nothing but the .txt: the .txt button
+  const ONLY_TXT = { vocals: false, edited: false, instrumental: false, summary: false, midi: false, video: false };
+
+  async function saveIntoSongFolder(include = includes) {
+    exportBusy = { title: 'Saving into the song folder', status: `${songFolder.txt}…` };
+    try {
+      let result;
+      try {
+        result = await exportToSongFolder($sessionId, include, audioFormat);
+      } catch (e) {
+        if (!e.message.includes('API error 409')) throw e;
+        exportBusy = null;
+        const replace = await showConfirm(`${songFolder.txt} was changed by another program since you opened the song. Replace it with your version?`,
+          { title: 'Replace the changed song?', confirmLabel: 'Replace', danger: true });
+        if (!replace) return;
+        exportBusy = { title: 'Saving into the song folder', status: `${songFolder.txt}…` };
+        result = await exportToSongFolder($sessionId, include, audioFormat, true);
+      }
+      exported = true;
+      notifyDownload(`✓ Saved into ${result.path}: ${result.written.join(', ')}`);
+      loadSongFolder();   // what the folder has now
+    } catch (e) {
+      errorMessage.set(e.message.replace(/^API error \d+:\s*/, ''));
     } finally {
       exportBusy = null;
     }
@@ -664,6 +742,9 @@
   }
 
   async function downloadFile(type) {
+    // In the song's own folder the .txt is saved the safe way: under its name, naming the files there (a .txt from
+    // here would name "Artist - Title.mp3", and the game wouldn't find an .m4a)
+    if (type === 'txt' && intoSongFolder) return saveIntoSongFolder(ONLY_TXT);
     const names = { txt: '.txt', midi: '.mid', summary: '_summary.txt' };
     if (await saveWithDialog(type, getBaseFilename() + names[type]) !== null) return;
     let url = getDownloadUrl($sessionId, type);
@@ -1008,8 +1089,8 @@
         <h3>Download Files</h3>
         <div class="download-header-buttons">
           <button class="btn btn-primary download-all" on:click={exportFolder}
-            title={`A folder "${baseFilename}" with the ticked files`}>
-            📁 Export to folder{inTauriApp ? '…' : ''}
+            title={intoSongFolder ? 'The .txt and the ticked files the song folder doesn\'t have yet' : `A folder "${baseFilename}" with the ticked files`}>
+            {intoSongFolder ? '💾 Save to song folder' : '📁 Export to folder'}
           </button>
           <button class="btn btn-secondary download-all" on:click={downloadZip} title="The same files as one .zip, to pass on">
             📦 Download ZIP
@@ -1019,6 +1100,28 @@
           {/if}
         </div>
       </div>
+
+      {#if inTauriApp}
+        <div class="save-location">
+          <span class="save-location-label">Save to</span>
+          <span class="save-location-path" title={exportLocation}>{exportLocation || 'Not chosen yet'}</span>
+          <button class="btn btn-secondary btn-small" on:click={chooseLocation}>Change…</button>
+          {#if songFolder?.exists && !intoSongFolder}
+            <button class="link-btn" on:click={useSongFolder} title={songFolder.path}>↺ the song's own folder</button>
+          {/if}
+        </div>
+        <p class="save-location-hint">
+          {#if intoSongFolder}
+            The song's own folder: <strong>{songFolder.txt}</strong> is replaced with your version (the app keeps a copy of
+            the original). {#if keptInFolder.length}Already there and left as it is: {keptInFolder.join(', ')}.{/if}
+            Ticked files the folder doesn't have yet are added; nothing else is changed.
+          {:else if exportLocation}
+            A folder <strong>{baseFilename}</strong> is made in it, with the ticked files.
+          {:else}
+            Choose where your songs go; the app remembers it.
+          {/if}
+        </p>
+      {/if}
 
       <div class="download-grid">
         <button class="download-btn" on:click={() => downloadFile('txt')}>
@@ -1724,4 +1827,13 @@
     from { opacity: 0; transform: translateY(10px); }
     to   { opacity: 1; transform: translateY(0); }
   }
+  .save-location { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin: 0.25rem 0 0.25rem; }
+  .save-location-label { color: #aaa; font-size: 0.85rem; }
+  .save-location-path {
+    flex: 1; min-width: 12rem; padding: 0.35rem 0.6rem; background: #0d1117; border: 1px solid #30363d; border-radius: 6px;
+    color: #e0e0e0; font-size: 0.82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl;
+    text-align: left;
+  }
+  .btn-small { padding: 0.35rem 0.8rem; font-size: 0.82rem; }
+  .save-location-hint { margin: 0 0 0.9rem; color: #888; font-size: 0.78rem; line-height: 1.4; }
 </style>

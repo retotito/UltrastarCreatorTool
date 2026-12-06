@@ -4,6 +4,14 @@ All notable changes to Ultrastar Creator Tool. Newest first.
 
 ## Unreleased
 
+### 📁 Song folders
+- **Open Song Folder** on the home screen (desktop app): pick a song's folder from your collection, and the app finds
+  the .txt, audio, vocals, cover and video in it. With several songs in one folder it asks which one; the picker starts
+  where you were last time
+- The export page has a **Save to** location. A song opened from its folder is saved back there: the .txt is replaced
+  (the app keeps a copy of the original) and files the folder doesn't have yet are added; audio, cover, video and other
+  files there stay as they are. Other songs go into a new "Artist - Title" folder at the location, which is remembered
+
 ### 💾 Saving
 - A song's progress is saved safely: when the app saved it while it was still changing it (for example right when a
   song finished), the save failed and could leave a broken file, and the song was missing after a restart. Now a save
