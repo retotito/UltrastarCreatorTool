@@ -26,6 +26,7 @@ What the app can do, in full. The short version is in the [README](../../README.
 - **GAP adjustment** (Ctrl+G) — click any grid line to set the GAP position
 - **BPM tapper** — tap the beat in a modal (click or press Enter) to measure BPM; shows live BPM with apply buttons for 1×–8× multipliers; play/pause and jump-to-GAP controls included; metronome muted while tapper is open
 - **Text editor** — edit raw Ultrastar content with live preview
+- **Saving** — every change is saved about 2 seconds after you make it, and right away when you go home or close the window (the window waits up to 4 seconds for that save). Cmd+Q on the Mac quits without waiting, so only a change from the last 2 seconds can be lost
 - **Session notes** — jot down reminders while editing; saved automatically per session and restored next time you open the editor
 - **Flag markers** — place green marker lines anywhere on the canvas (right-click → Add Flag); drag, nudge ±1 beat, or delete via right-click; shown as green ticks on the scrollbar; persisted per session
 - **Custom scrollbar** — fully custom div-based slider; the handle tracks the canvas center beat so zooming in/out never moves it; playhead and flag ticks align perfectly with no browser-offset math

@@ -2,6 +2,18 @@
 
 All notable changes to Ultrastar Creator Tool. Newest first.
 
+## Unreleased
+
+### 💾 Saving
+- A song's progress is saved safely: when the app saved it while it was still changing it (for example right when a
+  song finished), the save failed and could leave a broken file, and the song was missing after a restart. Now a save
+  writes a new file first and only replaces the old one when it's complete; a failed save keeps the last good state
+- Editor changes are saved 2 seconds after you make them (before: up to 10 seconds), and right away when you go back
+  to the home screen, close the window or install an update; before, a change from the last seconds could be lost
+- Lyrics typed in Step 2 just before going home or closing the window, and the artist and title, are saved too
+- An Undo is saved (only Redo was), and so is resetting the metronome downbeats
+- A change made while a save is running is saved next: it used to wait for the next change
+
 ## 5.0.1 (2026-12-05)
 
 ### 🎵 OGG export

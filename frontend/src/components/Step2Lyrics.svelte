@@ -6,6 +6,7 @@
    * (words the user split stay as they are). See docs/plans/step2-lyrics-tabs.md.
    */
   import { onMount, onDestroy } from 'svelte';
+  import { registerPendingSave } from '../lib/pendingSaves.js';
   import 'codemirror/lib/codemirror.css';
   import LyricsPanel from './LyricsPanel.svelte';
   import LyricsVersionsModal from './LyricsVersionsModal.svelte';
@@ -48,6 +49,10 @@
   let bestTrack = null;                // the one in the song's language (preselected)
   let busy = { left: IDLE(), right: IDLE() };
   let saveTimer = null;
+  // This step's song: going home clears $sessionId before this step closes, and the last save on closing needs it
+  let songId = null;
+  $: songId = $sessionId || songId;
+  let unregisterPendingSave = null;
 
   $: if ($sessionId && sourcesLoadedFor !== $sessionId) loadSources($sessionId);
 
@@ -94,8 +99,13 @@
   function flushSave() {
     clearTimeout(saveTimer);
     saveTimer = null;
-    if (!$sessionId || !sourcesReady) return;
-    saveLyricsSources($sessionId, { sides, tabs }).catch(err => console.warn('[Step2] Could not save lyrics:', err));
+    if (!songId || !sourcesReady) return Promise.resolve();
+    return saveLyricsSources(songId, { sides, tabs }).catch(err => console.warn('[Step2] Could not save lyrics:', err));
+  }
+
+  /** On closing the window: the lyrics typed in the last moment (the save waits 0.6 s after typing). */
+  function flushPending() {
+    return saveTimer ? flushSave() : undefined;
   }
 
   /** Change one source of one side (the other side keeps its own text). */
@@ -454,6 +464,7 @@
   // ── Text field look (CodeMirror is styled globally: it lives in LyricsPanel) ──
   let zebraStyleEl = null;
   onMount(() => {
+    unregisterPendingSave = registerPendingSave(flushPending);
     if (zebraStyleEl) return;
     zebraStyleEl = document.createElement('style');
     zebraStyleEl.setAttribute('data-step2-cm-zebra', 'true');
@@ -483,11 +494,12 @@
   });
 
   onDestroy(() => {
+    unregisterPendingSave?.();
     if (saveTimer) flushSave();
     if (zebraStyleEl && zebraStyleEl.parentNode) zebraStyleEl.parentNode.removeChild(zebraStyleEl);
     zebraStyleEl = null;
-    if ($sessionId && artist.trim() && title.trim()) {
-      updateMetadata($sessionId, artist.trim(), title.trim(), language || undefined, language2).catch(() => {});
+    if (songId && artist.trim() && title.trim()) {
+      updateMetadata(songId, artist.trim(), title.trim(), language || undefined, language2).catch(() => {});
     }
   });
 </script>

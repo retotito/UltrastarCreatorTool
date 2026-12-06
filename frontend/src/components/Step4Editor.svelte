@@ -1,5 +1,6 @@
 <script>
   import { onMount, onDestroy, tick } from 'svelte';
+  import { registerPendingSave } from '../lib/pendingSaves.js';
   import FindWidget from './FindWidget.svelte';
   import ShortcutBar from './ShortcutBar.svelte';
   import SelectionPanel from './SelectionPanel.svelte';
@@ -1320,6 +1321,7 @@
     clearMetronomePickTarget();
     lastMetronomeBeat = -1;
     showToast('Metronome downbeats reset');
+    markUnsaved();   // the reset is saved (the METRONOME* headers go away)
     draw();
   }
 
@@ -1478,7 +1480,9 @@
   // Auto-regenerate cleaned audio after cleanup changes
   let cleanedAudioDirty = false;    // true when segments or vocal changed since last generation
   let isRegeneratingCleaned = false; // blocking modal while regenerating
-  $: uiBusy = isSaving || isRegeneratingCleaned || segRecUploading || editedAudioLoading || waveformLoading;
+  // Saving isn't shown: it runs 2 s after each change, and the shield blocked clicks each time. A change made during a
+  // save is kept (saveTo marks it saved before the request), so nothing needs to wait for it.
+  $: uiBusy = isRegeneratingCleaned || segRecUploading || editedAudioLoading || waveformLoading;
 
   // Vocal trace (simulated mic from vocal audio file)
   let vocalTraceEnabled = false;
@@ -1913,6 +1917,7 @@
     selectedNote = (prevSelectedNote !== null && restoredIds.has(prevSelectedNote))
       ? prevSelectedNote
       : (selectedNotes.size === 1 ? [...selectedNotes][0] : null);
+    markUnsaved();   // an undo is a change too: it was never saved (redo was)
     draw();
     console.log(`[Undo] Restored (${undoStack.length} left, ${redoStack.length} redo)`);
   }
@@ -1933,10 +1938,38 @@
     console.log(`[Redo] Restored (${undoStack.length} undo, ${redoStack.length} left)`);
   }
 
-  // Save current editor state to backend
-  async function handleSave() {
-    if (!$sessionId || isSaving) return;
+  // Save current editor state to backend. `sid`: the song to save to; on closing the editor it's the snapshot, because
+  // going home clears $sessionId before the editor closes (the last change was lost if the 10 s autosave hadn't run).
+  let runningSave = null;
+  function handleSave(sid = $sessionId) {
+    if (typeof sid !== 'string' || !sid) return Promise.resolve();   // not a click event passed by on:click={handleSave}
+    if (isSaving) return runningSave;
     isSaving = true;
+    runningSave = saveTo(sid).finally(() => { isSaving = false; });
+    return runningSave;
+  }
+
+  /** Save the last change now: also while a save is running (it doesn't have that change yet) and after going home
+   * cleared $sessionId. Used when the editor or the window closes. */
+  function flushSave() {
+    const sid = sessionIdSnapshot;   // the editor's song (going home clears $sessionId first)
+    const saveRest = () => (hasUnsavedChanges ? handleSave(sid) : undefined);
+    return isSaving ? runningSave.then(saveRest, saveRest) : Promise.resolve(saveRest());
+  }
+
+  // Save soon after a change (the 10 s autosave below is the fallback): closing the app with Cmd+Q can't wait for a
+  // save, so the time in which a change exists only in the editor is kept short
+  const QUICK_SAVE_MS = 2000;
+  let quickSaveTimer = null;
+  let unregisterPendingSave = null;
+  $: if (hasUnsavedChanges && !quickSaveTimer) {
+    quickSaveTimer = setTimeout(() => {
+      quickSaveTimer = null;   // runs this block again: a change still unsaved (a save was running) gets a new timer
+      if (hasUnsavedChanges) handleSave();
+    }, QUICK_SAVE_MS);
+  }
+
+  async function saveTo(sid) {
     const cleanTargets = serializeCleanupSegmentsForCleaning();
     // Show spinner immediately if we know regeneration will follow
     const willRegenerate = cleanedAudioDirty && cleanTargets.length > 0;
@@ -1980,8 +2013,12 @@
       } else {
         console.log('[MetronomeTool] No metronome anchor set — not saving METRONOME* headers');
       }
+      // Marked as saved before the request: a change made while it runs sets the mark again and is saved next time
+      // (it used to be cleared afterwards, and that change waited for the next one)
+      hasUnsavedChanges = false;
+      editorState.update(s => ({ ...s, hasChanges: false }));
       const result = await saveEditorState(
-        $sessionId,
+        sid,
         noteData,
         bpm,
         gapMs,
@@ -1990,8 +2027,6 @@
       );
       editCount = result.edit_count || editCount + 1;
       lastSaveTime = new Date();
-      hasUnsavedChanges = false;
-      editorState.update(s => ({ ...s, hasChanges: false }));
       console.log(`[Step4] Saved: ${result.note_count} notes, save #${editCount}`);
 
       // Auto-regenerate cleaned audio only for non-recorded cleanup segments.
@@ -1999,7 +2034,7 @@
         cleanedAudioDirty = false;
         isRegeneratingCleaned = true;
         try {
-          await generateCleanedAudio($sessionId, cleanTargets);
+          await generateCleanedAudio(sid, cleanTargets);
           cleanedAudioAvailable = true;
           cleanedAudioCacheBust = `?v=${Date.now()}`;
           console.log('[Step4] Cleaned audio regenerated');
@@ -2044,8 +2079,8 @@
     } catch (err) {
       console.error('[Step4] Save error:', err);
       errorMessage.set('Save failed: ' + err.message);
-    } finally {
-      isSaving = false;
+      hasUnsavedChanges = true;   // not saved: try again
+      editorState.update(s => ({ ...s, hasChanges: true }));
     }
   }
 
@@ -9858,6 +9893,7 @@
       navigator.mediaDevices.addEventListener('devicechange', mediaDeviceChangeHandler);
     }
     autosaveInterval = setInterval(() => { if (hasUnsavedChanges) handleSave(); }, 10000);
+    unregisterPendingSave = registerPendingSave(flushSave);   // closing the window waits for the last change
   });
 
   onDestroy(() => {
@@ -9865,7 +9901,7 @@
     console.log(`%c[Step4] onDestroy — hasUnsavedChanges=${hasUnsavedChanges} metronomeAnchor=${metronomeManualDownbeatAnchorBeat} sig=${metronomeSigNumerator}/${metronomeSigDenominator} speed=${metronomeSpeedFactor}`, 'color:#ffd700;font-weight:bold');
     if (hasUnsavedChanges) {
       console.log('[Step4] onDestroy — triggering save');
-      handleSave();
+      flushSave();
     } else {
       console.log('[Step4] onDestroy — nothing to save');
     }
@@ -9881,6 +9917,9 @@
     saveFlags();
     clearCleanupKeyboardSaveTimer();
     if (autosaveInterval) clearInterval(autosaveInterval);
+    // The timers would save this editor's notes into whatever song is open next
+    clearTimeout(quickSaveTimer);
+    unregisterPendingSave?.();
     cancelAnimationFrame(animFrame);
     window.removeEventListener('keydown', handleKeydown);
     window.removeEventListener('keydown', handleKeydownSave);
@@ -10063,7 +10102,7 @@
     <div class="editor-busy-shield" aria-live="polite" aria-busy="true">
       <div class="loading-modal">
         <span class="loading-spinner"></span>
-        <span class="loading-label">{isRegeneratingCleaned ? 'Processing cleaned audio…' : isSaving ? 'Saving changes…' : 'Processing…'}</span>
+        <span class="loading-label">{isRegeneratingCleaned ? 'Processing cleaned audio…' : 'Processing…'}</span>
       </div>
     </div>
   {/if}
@@ -11872,7 +11911,9 @@
     gap: 10px;
   }
 
-  .problem-btn { color: #ff8a80; border-color: #ff1744; }
+  /* Red: something is probably wrong. Two classes, so .tool-btn further down doesn't override it (it did: grey) */
+  .tool-btn.problem-btn { background: #c62828; border-color: #ff5252; color: #fff; font-weight: 600; }
+  .tool-btn.problem-btn:hover { background: #e53935; }
   .note-tip {
     position: fixed; z-index: 1500; max-width: 320px; padding: 6px 9px; border-radius: 6px; pointer-events: none;
     background: #1b2130; border: 1px solid #ff5252; color: #eceff4; font-size: 12px; line-height: 1.4; white-space: pre-line;

@@ -14,6 +14,7 @@
   import DialogModal from './components/DialogModal.svelte';
   import SetupScreen from './components/SetupScreen.svelte';
   import { showConfirm } from './stores/dialogStore.js';
+  import { flushPendingSaves } from './lib/pendingSaves.js';
 
   let backendStatus = 'checking';
   let healthPollInterval = null;
@@ -80,6 +81,14 @@
   }
 
   onMount(async () => {
+    // Closing the window waits (at most 4 s) until the editor's last change is saved. Needs the permission
+    // core:window:allow-destroy (capabilities/default.json): without it the window could not close at all.
+    // Cmd+Q on the Mac quits without asking; for that the editor saves 2 s after each change.
+    if ('__TAURI_INTERNALS__' in window) {
+      import('@tauri-apps/api/window')
+        .then(({ getCurrentWindow }) => getCurrentWindow().onCloseRequested(async () => { await flushPendingSaves(4000); }))
+        .catch(e => console.warn('[App] save on close not available:', e));
+    }
     await pollHealth();
     healthPollInterval = setInterval(pollHealth, 15000);
     waitForBackendAndResume();

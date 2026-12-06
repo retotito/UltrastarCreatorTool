@@ -7,6 +7,7 @@
   import { onMount } from 'svelte';
   import { inTauriApp } from '../services/api.js';
   import { noteBlocks } from '../lib/releaseNotes.js';
+  import { flushPendingSaves } from '../lib/pendingSaves.js';
 
   const SKIPPED_KEY = 'update_skipped_version';
   const RELEASES_URL = 'https://github.com/retotito/UltrastarCreatorTool/releases/latest';
@@ -51,6 +52,7 @@
         }
       });
       phase = 'installing';
+      await flushPendingSaves(4000);   // an editor change not saved yet, before the backend stops
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('stop_backend');
       backendStopped = true;

@@ -78,6 +78,7 @@ from utils.error_handler import (
     ServiceError,
 )
 from services.http_range import RangeNotSatisfiable, parse_range
+from services.session_store import save_session_file
 from services.hf_cache import fix_windows_cache
 from services.ultrastar import video_assets_from_headers, video_gap_header
 
@@ -153,8 +154,7 @@ def save_session(session_id: str):
         return
     path = os.path.join(SESSIONS_DIR, f"{session_id}.json")
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(session, f, default=str)
+        save_session_file(path, session)   # never leaves a half-written file (services/session_store.py)
     except Exception as e:
         log_step("PERSIST", f"Failed to save session {session_id}: {e}")
 
