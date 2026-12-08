@@ -6444,7 +6444,8 @@
   }
 
   function playMidiPitch(midiPitch, durationSec = 0.5) {
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    ensureMidiCtx();
+    const audioCtx = midiAudioCtx;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.connect(gain);
@@ -8031,10 +8032,39 @@
     saveEditorUiPrefs('playback-rate');
   }
 
+  // ──── Sound engines and sleep ────────────────
+  // After the computer sleeps, an audio context that stays open can come back silent or with its sound seconds late
+  // (macOS hands it a new output). The heartbeat notices the sleep, and each context is replaced the next time it's used.
+  const AUDIO_WAKE_GAP_MS = 5000;
+  let audioGeneration = 0;
+  let audioHeartbeat = null;
+  let lastAudioHeartbeat = Date.now();
+
+  function checkAudioWake() {
+    const now = Date.now();
+    if (now - lastAudioHeartbeat > AUDIO_WAKE_GAP_MS) {
+      audioGeneration += 1;
+      console.log('[Audio] woke after', Math.round((now - lastAudioHeartbeat) / 1000), 's: sound engines will be renewed');
+      if (midiPlayback && isPlaying) ensureMidiCtx();
+    }
+    lastAudioHeartbeat = now;
+  }
+
+  /** The context itself if it's still good, else a new one (the old one is closed). */
+  function freshAudioCtx(ctx) {
+    if (ctx && ctx.state !== 'closed' && ctx.state !== 'interrupted' && ctx._generation === audioGeneration) return ctx;
+    if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {});
+    const created = new (window.AudioContext || window.webkitAudioContext)();
+    created._generation = audioGeneration;
+    return created;
+  }
+
   // ──── MIDI Pitch Playback ────────────────────
   function ensureMidiCtx() {
-    if (!midiAudioCtx || midiAudioCtx.state === 'closed') {
-      midiAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = freshAudioCtx(midiAudioCtx);
+    if (ctx !== midiAudioCtx) {
+      stopAllMidiNotes();   // they belong to the old context
+      midiAudioCtx = ctx;
     }
     // A context first created outside a click (scrubbing, MIDI restored as on) starts suspended in WebKit and stays
     // silent until resumed.
@@ -8090,9 +8120,8 @@
 
   // ──── Metronome ────────────────────────────
   function ensureMetronomeCtx() {
-    if (!metronomeCtx || metronomeCtx.state === 'closed') {
-      metronomeCtx = new (window.AudioContext || window.webkitAudioContext)();
-    }
+    metronomeCtx = freshAudioCtx(metronomeCtx);
+    if (metronomeCtx.state === 'suspended') metronomeCtx.resume().catch(() => {});
   }
 
   function playMetronomeClick(isDownbeat) {
@@ -9390,9 +9419,8 @@
     stopScrubGrain();
 
     // Create/reuse context
-    if (!scrubCtx || scrubCtx.state === 'closed') {
-      scrubCtx = new (window.AudioContext || window.webkitAudioContext)();
-    }
+    scrubCtx = freshAudioCtx(scrubCtx);
+    if (scrubCtx.state === 'suspended') scrubCtx.resume().catch(() => {});
 
     const grainDuration = 0.05; // 50ms grain
     const sampleRate = scrubAudioBuffer.sampleRate;
@@ -9894,6 +9922,8 @@
     }
     autosaveInterval = setInterval(() => { if (hasUnsavedChanges) handleSave(); }, 10000);
     unregisterPendingSave = registerPendingSave(flushSave);   // closing the window waits for the last change
+    lastAudioHeartbeat = Date.now();
+    audioHeartbeat = setInterval(checkAudioWake, 1000);
   });
 
   onDestroy(() => {
@@ -9920,6 +9950,11 @@
     // The timers would save this editor's notes into whatever song is open next
     clearTimeout(quickSaveTimer);
     unregisterPendingSave?.();
+    clearInterval(audioHeartbeat);
+    stopAllMidiNotes();
+    for (const ctx of [midiAudioCtx, metronomeCtx, scrubCtx]) {
+      if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {});
+    }
     cancelAnimationFrame(animFrame);
     window.removeEventListener('keydown', handleKeydown);
     window.removeEventListener('keydown', handleKeydownSave);

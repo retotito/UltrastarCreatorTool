@@ -2,6 +2,12 @@
 
 All notable changes to Ultrastar Creator Tool. Newest first.
 
+## Unreleased
+
+### 🔧 Fixes
+- After the computer was asleep, the note sounds (MIDI), the metronome and scrubbing could stay silent or play a few
+  seconds late. The editor now notices the sleep and starts their sound fresh the next time they play
+
 ## 5.0.2 (2026-12-06)
 
 ### 📁 Song folders
