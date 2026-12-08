@@ -15,7 +15,7 @@
   import SelectAllModal from './SelectAllModal.svelte';
   import { chartProblems, describeProblems, PROBLEM_TEXT, problemTextOf } from '../lib/chartChecks.js';
   import * as duet from '../lib/duet.js';
-  import { songLines, lineAt, fitLine } from '../lib/lineView.js';
+  import { songLines, lineAt, fitLine, lyricsAt } from '../lib/lineView.js';
   import { regridNotes, requantize, syncTimings } from '../lib/regrid.js';
   import { medianPitch, groupPitchFrames, mergePlaceholderNotes, trimPlaceholdersAgainstNotes, buildPitchSplitGroups, splitPlaceholderNotesByPitchRuns } from '../lib/pitchUtils.js';
   import { createAutoBackup, getStoredIntervalMin, getStoredAutoEnabled } from '../lib/autoBackup.js';
@@ -1145,6 +1145,15 @@
   $: lineSpans = songLines(notes, isEditable);
   $: if (lineMode && !isPlaying) showLineAtPlayhead(playbackBeat, lineSpans, canvasW);
   $: lineNumber = lineMode && lineSpans.length ? lineAt(lineSpans, playbackBeat).index + 1 : 0;
+
+  // Line view: the lyrics strip at the top (text as in Ultrastar DJ, lead-in bar timed as in UltraStar Deluxe)
+  const LEAD_BAR_W = 50;
+  const LEAD_BAR_START = 12;
+  let lyricsLineEl;
+  $: lineLyrics = lineMode ? lyricsAt(lineSpans, playbackBeat) : null;
+  // the bar slides from the strip's left side until it touches the line's first word
+  $: leadBarX = lineLyrics?.lead == null ? 0
+    : LEAD_BAR_START + lineLyrics.lead * Math.max(0, (lyricsLineEl?.offsetLeft ?? 0) - LEAD_BAR_W - LEAD_BAR_START);
 
   function showLineAtPlayhead() {
     if (applyLineView()) draw();
@@ -10151,6 +10160,18 @@
 </script>
 
 <div class="step-content">
+  {#if lineLyrics}
+    <!-- Line view: the lyrics at the very top of the window, over the step bar (Esc or 1 brings the step bar back) -->
+    <div class="line-lyrics" title="Lyrics of the Line view. Esc or 1 goes back to editing">
+      {#if lineLyrics.lead !== null}
+        <div class="line-lyrics-lead" style="left: {leadBarX}px; width: {LEAD_BAR_W}px"></div>
+      {/if}
+      <div class="line-lyrics-current" bind:this={lyricsLineEl}>
+        {#each lineLyrics.syllables as syllable}<span class="line-lyrics-syllable" style="--sung: {syllable.progress * 100}%">{syllable.text}</span>{/each}
+      </div>
+      <div class="line-lyrics-next">{lineLyrics.nextText ?? ' '}</div>
+    </div>
+  {/if}
   {#if segRecPhase !== 'idle'}
     {@const seg = cleanupSegments.find(s => s.id === segRecSegmentId)}
     <div class="seg-rec-modal" class:seg-rec-recording={segRecPhase === 'recording'}
@@ -12456,6 +12477,52 @@
     cursor: crosshair;
     flex: 1;
     min-height: 0;
+  }
+
+  /* Line view: lyrics strip at the very top of the window, over the step bar (same 52 px height) */
+  .line-lyrics {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 52px;
+    box-sizing: border-box;
+    padding: 4px 12px;
+    background: #0b1220;
+    border-bottom: 1px solid #1e293b;
+    text-align: center;
+    z-index: 150;
+    overflow: hidden;
+  }
+
+  .line-lyrics-current {
+    display: inline-block;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 26px;
+  }
+
+  .line-lyrics-syllable {
+    white-space: pre;
+    color: transparent;
+    background: linear-gradient(to right, #4f8ef7 var(--sung), #fff var(--sung));
+    -webkit-background-clip: text;
+    background-clip: text;
+  }
+
+  .line-lyrics-next {
+    font-size: 13px;
+    line-height: 16px;
+    color: rgba(255, 255, 255, 0.55);
+    white-space: pre;
+  }
+
+  .line-lyrics-lead {
+    position: absolute;
+    top: 6px;
+    height: 22px;
+    border-radius: 4px;
+    background: linear-gradient(to right, rgba(79, 142, 247, 0), #4f8ef7);
   }
 
   .active-mode-badge {

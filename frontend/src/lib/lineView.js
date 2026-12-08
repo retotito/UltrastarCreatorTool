@@ -2,8 +2,9 @@
 // you see whether the line breaks sit well.
 
 /**
- * The song's lines (sung notes between line breaks), in song order: [{ start, first, last }] in beats. `start` is the
- * line break before the line (-Infinity for the first line), `first` its first note's start, `last` its last note's end.
+ * The song's lines (sung notes between line breaks), in song order: [{ start, first, last, notes }] in beats. `start`
+ * is the line break before the line (-Infinity for the first line), `first` its first note's start, `last` its last
+ * note's end, `notes` its notes in order.
  */
 export function songLines(notes, keep = () => true) {
   // a break at the same beat as a note comes first: that note starts the next line
@@ -20,8 +21,9 @@ export function songLines(notes, keep = () => true) {
       continue;
     }
     const end = note.startBeat + note.duration;
-    if (!line) line = { start: breakBeat, first: note.startBeat, last: end };
+    if (!line) line = { start: breakBeat, first: note.startBeat, last: end, notes: [note] };
     else {
+      line.notes.push(note);
       line.first = Math.min(line.first, note.startBeat);
       line.last = Math.max(line.last, end);
     }
@@ -46,4 +48,28 @@ export function lineAt(lines, beat) {
 export function fitLine(line, width, space = 40) {
   const zoom = Math.max(0.5, (width - 2 * space) / Math.max(1, line.last - line.first));
   return { zoom, scrollX: line.first * zoom - space };
+}
+
+/**
+ * The lyrics strip at `beat` (Line view): the line `lineAt` shows, each syllable with how far it's sung (0..1), the
+ * next line's text, and the lead-in bar as UltraStar Deluxe draws it (src/base/UDraw.pas, SingDrawLyricHelper): it
+ * shows from the line break when more than `minGap` beats lie between the break and the first note, and slides from
+ * the left to the text, reaching it at the first note; a longer wait than `moveLimit` beats waits at the left first.
+ * `lead` is the slide's progress 0..1, or null without a bar.
+ */
+export function lyricsAt(lines, beat, { minGap = 8, moveLimit = 40 } = {}) {
+  const shown = lineAt(lines, beat);
+  if (!shown) return null;
+  const syllables = shown.notes.map(n => ({
+    text: n.syllable ?? '',
+    progress: Math.min(1, Math.max(0, (beat - n.startBeat) / Math.max(1, n.duration))),
+  }));
+  const next = lines[shown.index + 1];
+  const nextText = next ? next.notes.map(n => n.syllable ?? '').join('') : null;
+  const wait = shown.first - shown.start;
+  const left = shown.first - beat;
+  const lead = wait > minGap && left > 0
+    ? Math.min(1, Math.max(0, 1 - Math.min(left, moveLimit) / Math.min(wait, moveLimit)))
+    : null;
+  return { index: shown.index, syllables, nextText, lead };
 }
