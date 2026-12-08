@@ -53,6 +53,7 @@ What the app can do, in full. The short version is in the [README](../../README.
 ## Loop & Navigation
 - **Loop regions** — Shift+drag on the time ruler to set a loop, with draggable handles
 - **Playhead scrub** — drag the playhead handle with audio + MIDI preview
+- **Page / Scroll / Line** (keys 1 / 2 / 3) — a dropdown for how the view follows the playhead. Page jumps a screen at a time, Scroll moves the notes past a still playhead. Line is a preview of how the song looks in the game: it always shows the line at the playhead (playing, paused or stopped), from its first to its last note, fitted to the full width with 40 pixels of space on both sides; as in UltraStar Deluxe, a line stays until the next line break and the next line appears at its break, so you see where each break sits in a pause. Nothing can be edited there: ←/→ go to the line before or after (Shift: 1 s), Space plays, L or the loop button loops the line (from up to 1 s before its first note; the loop moves along with ←/→), a click or the scrollbar moves the playhead, and a counter shows "Line 12 / 48". Esc, 1 or a double-click goes back to editing at the same spot with your zoom from before
 - **Smart cursors** — move/resize indicators when hovering over notes
 - **Keyboard shortcuts** — Space (play/pause), L (loop), Escape (clear loop/deselect)
   - **←/→** — seek −5s/+5s (no selection), or move selected note(s) ±1 beat

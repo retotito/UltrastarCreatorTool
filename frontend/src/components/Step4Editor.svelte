@@ -15,6 +15,7 @@
   import SelectAllModal from './SelectAllModal.svelte';
   import { chartProblems, describeProblems, PROBLEM_TEXT, problemTextOf } from '../lib/chartChecks.js';
   import * as duet from '../lib/duet.js';
+  import { songLines, lineAt, fitLine } from '../lib/lineView.js';
   import { regridNotes, requantize, syncTimings } from '../lib/regrid.js';
   import { medianPitch, groupPitchFrames, mergePlaceholderNotes, trimPlaceholdersAgainstNotes, buildPitchSplitGroups, splitPlaceholderNotesByPitchRuns } from '../lib/pitchUtils.js';
   import { createAutoBackup, getStoredIntervalMin, getStoredAutoEnabled } from '../lib/autoBackup.js';
@@ -1056,6 +1057,9 @@
 
   // Scroll mode: notes scroll, cursor stays fixed
   let scrollMode = false;
+  // Line by line: while playing, one song line at a time fills the width (see lib/lineView.js)
+  let lineMode = false;
+  let lineSavedZoom = null;   // the zoom before Line by line, back when you leave it
 
   // Playback speed
   let playbackRate = 1.0;
@@ -1069,6 +1073,7 @@
     if (!key) return;
     const payload = {
       scrollMode,
+      lineMode,
       playbackRate,
       audioSource,
       audioVolume,
@@ -1112,9 +1117,75 @@
     return 'original';
   }
 
-  function toggleScrollMode() {
-    scrollMode = !scrollMode;
+  // How the view follows the playhead: 'page', 'scroll' or 'line' (stored as scrollMode / lineMode).
+  // Line by line is a preview of how the song looks in the game: it always shows the line at the playhead (playing or
+  // not), and nothing can be edited there. Leaving it brings back the zoom from before, at the same spot.
+  const VIEW_MODES = ['page', 'scroll', 'line'];
+  const LINE_SPACE_PX = 40;   // Line: space before the line's first and after its last note
+  $: viewMode = lineMode ? 'line' : scrollMode ? 'scroll' : 'page';
+  function setViewMode(mode) {
+    if (mode === 'line' && !lineMode) {
+      lineSavedZoom = zoom;
+      lineMode = true;
+      selectedNote = null;   // a preview: nothing selected, so no key edits a note
+      selectedNotes = new Set();
+      closeContextMenu();
+      showLineAtPlayhead();
+    } else if (mode !== 'line' && lineMode) {
+      lineMode = false;
+      if (lineSavedZoom !== null) zoom = lineSavedZoom;
+      lineSavedZoom = null;
+      scrollX = clampScrollX(playbackBeat * zoom - canvasW * 0.3);
+    }
+    scrollMode = mode === 'scroll';
+    draw();
     saveEditorUiPrefs('scroll-mode');
+  }
+
+  $: lineSpans = songLines(notes, isEditable);
+  $: if (lineMode && !isPlaying) showLineAtPlayhead(playbackBeat, lineSpans, canvasW);
+  $: lineNumber = lineMode && lineSpans.length ? lineAt(lineSpans, playbackBeat).index + 1 : 0;
+
+  function showLineAtPlayhead() {
+    if (applyLineView()) draw();
+  }
+
+  /**
+   * ←/→ in Line: the playhead goes to the first note of the line before or after (a line loop moves along). A break
+   * set after the line's first note would still show the line before, so then the playhead goes to the break.
+   */
+  function stepLine(direction) {
+    if (!lineSpans.length) return;
+    const current = lineAt(lineSpans, playbackBeat).index;
+    const target = Math.max(0, Math.min(lineSpans.length - 1, current + direction));
+    if (loopEnabled) loopLine(target);
+    const line = lineSpans[target];
+    seekToTime(beatToTime(Math.max(line.first, line.start)));
+  }
+
+  /** Loop the line at the playhead, from up to 1 s before its first note (not before its line break). */
+  function loopLineAtPlayhead() {
+    if (!lineSpans.length) return;
+    loopLine(lineAt(lineSpans, playbackBeat).index);
+  }
+
+  function loopLine(index) {
+    const line = lineSpans[index];
+    loopStartBeat = Math.max(line.start, getMinBeat(), Math.min(line.first, line.first - (1 * bpm) / 15));
+    loopEndBeat = line.last;
+    loopEnabled = true;
+    playStartBeat = Math.min(playStartBeat, loopStartBeat);   // the loop also wraps when you moved back to it
+    console.log(`[Loop] Line ${index + 1}: beat ${loopStartBeat.toFixed(1)} → ${loopEndBeat}`);
+    draw();
+  }
+
+  /** Line: zoom and scroll so the line at the playhead fills the width. False without lines. */
+  function applyLineView() {
+    const line = lineAt(lineSpans, playbackBeat);
+    if (!line) return false;
+    // no zoom limit here: a short line on a wide screen needs more than the editor's 100 px per beat
+    ({ zoom, scrollX } = fitLine(line, canvasEl?.width || canvasW, LINE_SPACE_PX));
+    return true;
   }
 
   // Keep AI modal "(current)" source badge in sync with editor source,
@@ -3507,6 +3578,12 @@
     // Ignore right-click — let contextmenu handler deal with it
     if (event.button === 2) return;
 
+    // Line by line is a preview: a click only moves the playhead
+    if (lineMode) {
+      seekToTime(beatToTime(beat));
+      return;
+    }
+
     // Waveform cleanup segment drag
     if (showWaveform && my < waveTop()) {
       // Skip cleanup hit test if we're in the downbeat handle strip — let it handle the drag
@@ -4782,8 +4859,8 @@
   // ──── Context Menu ──────────────────────────
   function handleContextMenu(event) {
     event.preventDefault();
-    // No context menu during playback, grid align, segment recording, or vibrato modal.
-    if (isPlaying || segRecPhase !== 'idle' || vibratoModalOpen) return;
+    // No context menu during playback, Line by line (a preview), grid align, segment recording, or vibrato modal.
+    if (isPlaying || lineMode || segRecPhase !== 'idle' || vibratoModalOpen) return;
 
     // Paste mode: show minimal paste/cancel menu
     if (pasteMode && clipboard) {
@@ -6464,6 +6541,7 @@
 
   function handleWheel(event) {
     event.preventDefault();
+    if (lineMode) return;   // Line by line sets the zoom and position itself
 
     if (event.ctrlKey || event.metaKey) {
       // Zoom — keep the point under the cursor fixed
@@ -6488,11 +6566,29 @@
     // legacy — no longer used
   }
 
+  // Line by line: the scrollbar moves the playhead; while stopped the line follows the drag, the audio seeks on release
+  let lineScrollBeat = null;
+  function lineScrollTo(beat) {
+    lineScrollBeat = Math.min(totalBeats, Math.max(getMinBeat(), beat));
+    if (isPlaying) return;
+    playbackBeat = lineScrollBeat;
+    currentTimeSec = Math.max(0, beatToTime(lineScrollBeat));
+  }
+
   function onScrollTrackPointerDown(e) {
     if (!scrollTrackEl) return;
     e.preventDefault();
     const rect = scrollTrackEl.getBoundingClientRect();
     const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    if (lineMode) {
+      lineScrollTo(getMinBeat() + frac * scrollBeatRange);
+      scrollHandleDragging = true;
+      scrollDragStartX = e.clientX;
+      scrollDragStartBeat = lineScrollBeat;
+      window.addEventListener('pointermove', onScrollHandlePointerMove);
+      window.addEventListener('pointerup',   onScrollHandlePointerUp);
+      return;
+    }
     // Click sets center beat; back-calculate left-edge scrollX
     const clickedCenterBeat = getMinBeat() + frac * scrollBeatRange;
     scrollX = clampScrollX((clickedCenterBeat - canvasW / (2 * zoom)) * zoom);
@@ -6511,12 +6607,17 @@
     const deltaPx        = e.clientX - scrollDragStartX;
     const deltaBeat      = (deltaPx / rect.width) * scrollBeatRange;
     const newCenterBeat  = Math.min(totalBeats, Math.max(getMinBeat(), scrollDragStartBeat + deltaBeat));
+    if (lineMode) { lineScrollTo(newCenterBeat); return; }
     scrollX = clampScrollX((newCenterBeat - canvasW / (2 * zoom)) * zoom);
     draw();
   }
 
   function onScrollHandlePointerUp() {
     scrollHandleDragging = false;
+    if (lineScrollBeat !== null) {
+      if (lineMode) seekToTime(beatToTime(lineScrollBeat));
+      lineScrollBeat = null;
+    }
     window.removeEventListener('pointermove', onScrollHandlePointerMove);
     window.removeEventListener('pointerup',   onScrollHandlePointerUp);
   }
@@ -6735,7 +6836,9 @@
     // Update scroll position to follow
     const canvasWidth = canvasEl?.width || 800;
     const minScrollX = getMinBeat() * zoom;
-    if (scrollMode) {
+    if (lineMode && applyLineView()) {
+      // one song line at a time
+    } else if (scrollMode) {
       scrollX = Math.max(minScrollX, playbackBeat * zoom - canvasWidth * 0.3);
     } else {
       const cursorX = beatToX(playbackBeat);
@@ -6897,6 +7000,31 @@
         e.preventDefault();
         rearmSegmentRecording();
       }
+      return;
+    }
+
+    // 1 / 2 / 3: Page, Scroll, Line by line
+    if (['1', '2', '3'].includes(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      setViewMode(VIEW_MODES[Number(e.key) - 1]);
+      return;
+    }
+
+    // Line by line is a preview: no editing. ←/→ go line by line (Shift: 1 s), Esc goes back to Page
+    if (lineMode) {
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (e.code === 'Space') { e.preventDefault(); togglePlayback(); return; }
+      if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+        e.preventDefault();
+        const direction = e.code === 'ArrowLeft' ? -1 : 1;
+        if (e.shiftKey) seekPlayback(direction);
+        else stepLine(direction);
+        return;
+      }
+      if (e.code === 'Escape') { e.preventDefault(); setViewMode('page'); return; }
+      if (e.key.toLowerCase() === 'l' && plain) { e.preventDefault(); toggleLoop(); return; }
+      if (e.key === '9' && plain) { e.preventDefault(); toggleMidiPlayback(); return; }
+      if (e.key === '0' && plain) { e.preventDefault(); toggleMetronome(); return; }
       return;
     }
 
@@ -7500,7 +7628,9 @@
       && playbackBeat >= Math.min(loopStartBeat, loopEndBeat)
       && playbackBeat <= Math.max(loopStartBeat, loopEndBeat);
 
-    if (playheadInsideLoop) {
+    if (lineMode && applyLineView()) {
+      // one song line at a time
+    } else if (playheadInsideLoop) {
       // Keep normal page/follow behavior during loops too, but clamp scroll so
       // the active viewport stays anchored to the loop region.
       const loopMinScroll = Math.max(minScrollX, loopStartBeat * zoom);
@@ -9470,6 +9600,7 @@
 
   // ──── Loop Region ────────────────────────────
   function toggleLoop() {
+    if (lineMode && !loopEnabled) { loopLineAtPlayhead(); return; }   // Line: loop the line you see
     if (loopEnabled) {
       // Disable — clear region entirely
       loopStartBeat = null;
@@ -9768,6 +9899,7 @@
       const uiPrefs = restoreEditorUiPrefs();
       if (uiPrefs) {
         if (typeof uiPrefs.scrollMode === 'boolean') scrollMode = uiPrefs.scrollMode;
+        if (uiPrefs.lineMode === true) { lineMode = true; lineSavedZoom = zoom; }
         if (typeof uiPrefs.playbackRate === 'number' && [0.25, 0.5, 0.75, 1].includes(uiPrefs.playbackRate)) {
           playbackRate = uiPrefs.playbackRate;
         }
@@ -9851,8 +9983,11 @@
       if (savedScroll) {
         try {
           const { sx, z } = JSON.parse(savedScroll);
-          if (typeof z === 'number') zoom = z;
-          if (typeof sx === 'number') scrollX = sx;
+          if (typeof z === 'number') {
+            if (lineMode) lineSavedZoom = z;   // Line by line sets its own zoom
+            else zoom = z;
+          }
+          if (typeof sx === 'number' && !lineMode) scrollX = sx;
           console.log(`[Step4] Restored scroll: scrollX=${sx} zoom=${z}`);
         } catch { /* ignore */ }
       } else {
@@ -9938,7 +10073,10 @@
     console.log('[Step4] onDestroy — saving playbackBeat=', playbackBeat, 'scrollX=', scrollX, 'sessionIdSnapshot=', sessionIdSnapshot);
     // Persist scroll position — use snapshot so it survives store being cleared before unmount
     if (sessionIdSnapshot) {
-      localStorage.setItem(`editor_scroll_${sessionIdSnapshot}`, JSON.stringify({ sx: scrollX, z: zoom }));
+      // closed while playing line by line: keep the zoom from before playing
+      const keptZoom = lineSavedZoom ?? zoom;
+      const keptScroll = lineSavedZoom === null ? scrollX : Math.max(getMinBeat() * keptZoom, playbackBeat * keptZoom - canvasW * 0.3);
+      localStorage.setItem(`editor_scroll_${sessionIdSnapshot}`, JSON.stringify({ sx: keptScroll, z: keptZoom }));
     } else {
       console.warn('[Step4] onDestroy — no sessionIdSnapshot, scroll NOT saved');
     }
@@ -10432,11 +10570,19 @@
         <button class="tool-btn" class:tool-hidden={!showLoop} on:click={() => { console.log('[UI] togglePlayback'); toggleLoop(); }} class:active={loopEnabled} title="Loop (L)">
           <span class="mic-icon-wrap" class:mic-off={!loopEnabled}>🔁</span>
         </button>
-        <button class="tool-btn" class:tool-hidden={hiddenTools.has('scrollMode')} style="width: 62px;"
-          on:click={toggleScrollMode}
-          title={scrollMode ? 'Following playhead — click to pin' : 'View pinned — click to follow'}>
-          {scrollMode ? 'Scroll' : 'Page'}
-        </button>
+        <select class="mic-select" class:tool-hidden={hiddenTools.has('scrollMode')}
+          value={viewMode} on:change={(e) => { setViewMode(e.target.value); e.target.blur(); }}
+          title="How the view follows the playhead. Page: jumps a page at the edge. Scroll: the notes move, the playhead stays. Line: one line at a time, as in the game, so you see if the line breaks sit well">
+          <option value="page">Page (1)</option>
+          <option value="scroll">Scroll (2)</option>
+          <option value="line">Line (3)</option>
+        </select>
+        {#if lineMode && lineSpans.length}
+          <span class="line-counter" class:tool-hidden={hiddenTools.has('scrollMode')}
+            title="Line is a preview: ←/→ next or previous line, Space plays, a click moves the playhead. Esc, 1 or a double-click goes back to editing">
+            Line {lineNumber} / {lineSpans.length}
+          </span>
+        {/if}
       </div>
       <div id="time-display-wrapper">
         <span class="time-display">{formatTime(currentTimeSec)}</span>
@@ -10498,6 +10644,7 @@
       bind:this={canvasEl}
       on:mousedown={handleMouseDown}
       on:dblclick={(e) => {
+        if (lineMode) { setViewMode('page'); return; }   // back to editing, at the same spot
         if (_suppressNextDblClick) { _suppressNextDblClick = false; return; }
         // Also guard by actual pointer travel since last mousedown
         if (_mouseDownPos) {
@@ -11958,6 +12105,13 @@
   /* Hidden with the top bar's layout menu; beats the display rules of the toolbar's parts */
   .tool-hidden {
     display: none !important;
+  }
+
+  .line-counter {
+    font-size: 12px;
+    color: #ccc;
+    white-space: nowrap;
+    align-self: center;
   }
 
   /* .playback-controls, .zoom-controls {

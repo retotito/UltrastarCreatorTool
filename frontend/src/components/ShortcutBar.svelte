@@ -49,6 +49,7 @@
     <span class="shortcut"><kbd>Ctrl+S</kbd> save</span>
     <span class="shortcut"><kbd>Ctrl+G</kbd> set GAP</span>
     <span class="shortcut"><kbd>9</kbd> MIDI · <kbd>0</kbd> metronome</span>
+    <span class="shortcut"><kbd>1</kbd> Page · <kbd>2</kbd> Scroll · <kbd>3</kbd> Line</span>
   </div>
 </div>
 

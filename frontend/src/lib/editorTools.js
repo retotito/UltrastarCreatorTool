@@ -23,7 +23,7 @@ export const EDITOR_TOOLS = [
     { id: 'jump0', label: 'Jump to 0s' },
     { id: 'jumpGap', label: 'Jump to GAP' },
     { id: 'loop', label: 'Loop' },
-    { id: 'scrollMode', label: 'Scroll / Page' },
+    { id: 'scrollMode', label: 'Page / Scroll / Line' },
     { id: 'speed', label: 'Speed' },
   ] },
   { heading: 'Duet', tools: [

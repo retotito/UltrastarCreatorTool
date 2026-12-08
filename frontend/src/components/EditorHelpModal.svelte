@@ -98,6 +98,21 @@
           </div>
 
           <div class="shortcut-group">
+            <div class="group-label">View</div>
+            <div class="row"><kbd>1</kbd> Page: jumps a page at the edge</div>
+            <div class="row"><kbd>2</kbd> Scroll: the notes move, the playhead stays</div>
+            <div class="row"><kbd>3</kbd> Line: one line at a time, as in the game</div>
+            <div class="sub-rows">
+              <div class="row note">A preview, no editing (Page and Scroll use all the shortcuts here):</div>
+              <div class="row"><kbd>←</kbd> <kbd>→</kbd> line before / after</div>
+              <div class="row"><kbd>Shift+←→</kbd> seek ±1s</div>
+              <div class="row"><kbd>Space</kbd> play / pause &nbsp;·&nbsp; <kbd>L</kbd> loop this line</div>
+              <div class="row"><kbd>Click</kbd> or scrollbar: move the playhead</div>
+              <div class="row"><kbd>Esc</kbd> <kbd>1</kbd> or double-click: back to editing</div>
+            </div>
+          </div>
+
+          <div class="shortcut-group">
             <div class="group-label">Select</div>
             <div class="row"><kbd>Click</kbd> select note</div>
             <div class="row"><kbd>Ctrl+Click</kbd> multi-select</div>
@@ -275,6 +290,17 @@
     letter-spacing: 0.06em;
     color: #607d8b;
     margin-bottom: 6px;
+  }
+
+  .sub-rows {
+    margin: 2px 0 0 10px;
+    padding-left: 8px;
+    border-left: 2px solid #2e3a44;
+  }
+
+  .row.note {
+    display: block;
+    font-style: italic;
   }
 
   .row {

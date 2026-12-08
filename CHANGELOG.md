@@ -4,6 +4,12 @@ All notable changes to Ultrastar Creator Tool. Newest first.
 
 ## Unreleased
 
+### ✨ New
+- **Line view**: the Page / Scroll button is now a dropdown with a third choice, and the keys 1 / 2 / 3 switch
+  between them. Line shows the song one line at a time, from its first to its last note. As in UltraStar Deluxe, the next line appears at its line break, so
+  you see right away whether the line breaks sit well. It's a preview: ←/→ go line by line, Space plays, L loops the line, and Esc or a
+  double-click brings you back to editing at the same spot
+
 ### 🔧 Fixes
 - After the computer was asleep, the note sounds (MIDI), the metronome and scrubbing could stay silent or play a few
   seconds late. The editor now notices the sleep and starts their sound fresh the next time they play
