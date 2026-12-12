@@ -94,3 +94,18 @@ test('a note text is cleaned, its word-ending space and letters stay', () => {
   assert.equal(cleanSyllable('three-'), 'three-');
   assert.equal(cleanSyllable('don’t~ '), 'don’t~ ');
 });
+
+test('a solo song is written in beat order (a note added later still lands before its line break)', () => {
+  const notes = [
+    { startBeat: 0, duration: 4, pitch: 1, syllable: 'a', type: 'normal' },
+    { startBeat: 8, type: 'break' },
+    { startBeat: 10, duration: 4, pitch: 1, syllable: 'c', type: 'normal' },
+    { startBeat: 5, duration: 2, pitch: 3, syllable: 'test', type: 'normal' },
+  ];
+  assert.equal(notesToUltrastar(notes), [': 0 4 1 a', ': 5 2 3 test', '- 8', ': 10 4 1 c'].join('\n'));
+});
+
+test('a break written inside the next line\'s first note moves to its start, so that note stays in the next line', () => {
+  const notes = parseUltrastar(['#BPM:300', ': 514 7 61 er,', '- 523', ': 522 8 60 have', ': 531 1 60 a', 'E'].join('\n'));
+  assert.equal(notesToUltrastar(notes), [': 514 7 61 er,', '- 522', ': 522 8 60 have', ': 531 1 60 a'].join('\n'));
+});

@@ -69,6 +69,14 @@ def test_line_change_inserts_a_break_two_beats_after_the_last_note(make_pitch_da
     assert note_lines(content) == [": 0 8 60 one ", "- 10", ": 32 8 60 two ", "E"]
 
 
+def test_break_is_never_after_the_next_lines_first_note(make_pitch_data):
+    # The next line starts 1 beat after the last note: the break can't sit 2 beats after it
+    content = generate_ultrastar(
+        [syl("one ", 1.0, 1.5, line=0), syl("two ", 1.5625, 2.0, line=1)], make_pitch_data([(0, 4, 60)]), 240, 1000
+    )
+    assert note_lines(content) == [": 0 8 60 one ", "- 9", ": 9 7 60 two ", "E"]
+
+
 def test_overlapping_notes_are_pushed_apart(make_pitch_data):
     content = generate_ultrastar(
         [syl("a ", 1.0, 1.5), syl("b ", 1.25, 1.75)], make_pitch_data([(0, 2, 60)]), 240, 1000

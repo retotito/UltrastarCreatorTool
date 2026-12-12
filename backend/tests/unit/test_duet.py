@@ -105,3 +105,14 @@ def test_solo_charts_are_written_as_before():
 def test_header_lines_for_new_and_old_games():
     assert duet.header_lines({"p1": "Anna", "p2": "Ben"}) == \
         ["#P1:Anna", "#P2:Ben", "#DUETSINGERP1:Anna", "#DUETSINGERP2:Ben"]
+
+
+def test_solo_body_lines_in_beat_order():
+    # A note added in the editor sits at the end of the list; it must still land before the break that ends its line
+    notes = [
+        {"startBeat": 0, "duration": 4, "pitch": 1, "syllable": "a", "type": "normal"},
+        {"startBeat": 8, "type": "break"},
+        {"startBeat": 10, "duration": 4, "pitch": 1, "syllable": "c", "type": "normal"},
+        {"startBeat": 5, "duration": 2, "pitch": 3, "syllable": "test", "type": "normal"},
+    ]
+    assert duet.body_lines(notes) == [": 0 4 1 a", ": 5 2 3 test", "- 8", ": 10 4 1 c"]

@@ -360,7 +360,8 @@ def generate_ultrastar(
         
         # Add break line between phrases (YASS-style: single number = end of last line)
         if prev_line_index is not None and line_index != prev_line_index:
-            break_start = last_end_beat + 2  # 2 beat padding after last note
+            # 2 beats after the last note, but never after the next line's first note (it would fall into the line before)
+            break_start = min(last_end_beat + 2, start_beat)
             note_lines.append(f"- {break_start}")
         
         syllable = clean_syllable(syllable)

@@ -73,7 +73,19 @@ export function parseUltrastar(content) {
     }
   }
 
+  pullBreaksOutOfNotes(parsed);
   return singer !== null ? mergeShared(parsed) : parsed;
+}
+
+/** A break written before a note but with a beat inside that note (older versions of this tool placed a break 2 beats
+ * after the last note even when the next line started sooner) goes to the note's start. The game goes by the order in
+ * the file, so that note starts the next line; written in beat order the note would fall into the line before. */
+function pullBreaksOutOfNotes(elements) {
+  elements.forEach((el, i) => {
+    if (el.type !== 'break') return;
+    const next = elements.slice(i + 1).find(n => n.type !== 'break' && n.singer === el.singer);
+    if (next && el.startBeat > next.startBeat && el.startBeat <= next.startBeat + next.duration) el.startBeat = next.startBeat;
+  });
 }
 
 // ──── Duets (docs/plans/duets.md) ────
@@ -187,7 +199,8 @@ export function notesToUltrastar(notes) {
       .filter(Boolean).join('\n')).join('\n');
   }
   const lines = [];
-  for (const note of notes) {
+  // In beat order: a note added later (it's at the end of the list) still lands in its line
+  for (const note of [...notes].sort(byBeat)) {
     const isBreak = note.type === 'break';
     if (isBreak) {
       lines.push(`- ${note.startBeat}`);

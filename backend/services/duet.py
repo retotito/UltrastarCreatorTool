@@ -11,6 +11,11 @@ BOTH = "both"
 _TRACK = re.compile(r"^P\s*(\d)\s*$")
 
 
+def by_beat(el: dict):
+    """Sort key: by beat, a break before the notes starting at its beat."""
+    return (el.get("startBeat", 0), 0 if el.get("type") == "break" else 1)
+
+
 def track_marker(line: str) -> Optional[object]:
     """The singer a `P1`/`P2` line starts (1, 2), "both" for an old chart's `P3`, else None."""
     m = _TRACK.match(line.strip())
@@ -59,14 +64,13 @@ def merge_shared(elements: List[dict]) -> List[dict]:
                 twin["singer"] = BOTH
                 continue
         out.append(el)
-    return sorted(out, key=lambda el: (el.get("startBeat", 0), 0 if el.get("type") == "break" else 1))
+    return sorted(out, key=by_beat)
 
 
 def track(elements: List[dict], singer: int) -> List[dict]:
     """One singer's notes and line breaks, in order, without breaks that would leave an empty line. In a duet an
     element without a singer (made by a tool that doesn't know about duets) counts as sung by both, so it isn't lost."""
-    mine = sorted((el for el in elements if el.get("singer") in (singer, BOTH, None)),
-                  key=lambda el: (el.get("startBeat", 0), 0 if el.get("type") == "break" else 1))
+    mine = sorted((el for el in elements if el.get("singer") in (singer, BOTH, None)), key=by_beat)
     out = []
     for el in mine:
         if el.get("type") == "break":
@@ -100,7 +104,8 @@ def body_lines(elements: List[dict]) -> List[str]:
     """The chart's note lines (without headers and `E`): one list for a solo chart, `P1` and `P2` tracks for a
     duet (any element with a `singer`)."""
     if not any(el.get("singer") is not None for el in elements):
-        return [note_line(el) for el in elements]
+        # In beat order: a note added later (it's at the end of the list) still lands in its line
+        return [note_line(el) for el in sorted(elements, key=by_beat)]
     lines = []
     for singer in (1, 2):
         lines.append(f"P{singer}")

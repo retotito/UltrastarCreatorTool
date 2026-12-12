@@ -9,6 +9,12 @@ All notable changes to Ultrastar Creator Tool. Newest first.
   you're in the preview. A click on a note plays its pitch, and ↑/↓ change it (Shift: an octave)
 
 ### 🐛 Fixed
+- **A note you add lands in its line**: a note added in the editor was saved at the end of the list, so in the
+  song file it could come after a line break and fall into the wrong line in the game. The notes are now always saved
+  in time order
+- **Line breaks of new songs**: a new song could get a line break a beat inside the next line's first note, when that
+  line started right after the one before. The break now sits at that note's start at the latest, and songs made
+  before are corrected when they're opened
 - **MIDI after sleep, second round**: MIDI notes could still stay silent after the Mac slept, for example when only
   the display or a dock went to sleep. Each Play now starts a fresh MIDI sound engine, a change of sound devices or a
   sound clock that stopped renews the sound engines, and a muted engine wakes up at the next click or key
