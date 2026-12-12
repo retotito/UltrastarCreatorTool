@@ -2,7 +2,7 @@
 
 All notable changes to Ultrastar Creator Tool. Newest first.
 
-## Unreleased
+## 5.0.4 (2026-12-12)
 
 ### ✨ New
 - **Line view, clearer and a bit more useful**: the toolbar and the view dropdown turn green, so you see at once that

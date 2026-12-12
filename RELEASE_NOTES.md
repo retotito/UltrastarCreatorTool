@@ -1,7 +1,7 @@
-### New
-- **Line view:** see your song one line at a time, the way singers see it in the game. Choose "Line" in the menu next to the play buttons, or press 3. Each line fills the screen and the next one appears at its line break, so you see right away whether your line breaks sit well. ← and → go from line to line, L repeats the line, and Esc brings you back to editing
-- **Lyrics while you play:** in the Line view, the words of the line run along at the top of the window, with the next line below. A blue bar slides toward the first word to show when the singing starts
-- **Keys 1, 2 and 3** switch between Page, Scroll and Line
-
 ### Fixed
-- After the computer was asleep, the note sounds, the metronome and scrubbing could stay silent or come a few seconds late. They work right away again now
+- **Notes stay in their line:** a note you added, or a note or line break you moved, could end up in the wrong line in the game, even though it looked right in the editor. Songs are now always saved in the right order. Songs you already made get it right the next time you save them
+- **Line breaks of new songs:** when a line started right after the one before, its line break could sit a little too late. It's in the right place now
+- **Sound after sleep:** the note sounds could still stay silent after the computer was asleep, for example when only the screen or a dock went to sleep. They work again now as soon as you press play
+
+### New
+- **Line view:** the toolbar turns green, so you see at once that you're in the preview. Click a note to hear it, and change its pitch with ↑ and ↓ (with Shift by an octave). You can also drag the playhead to listen through the line
