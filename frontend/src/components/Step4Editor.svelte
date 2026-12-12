@@ -6701,7 +6701,8 @@
         const offsetBeat = playbackBeat - getMetronomeClickOffset();
         lastMetronomeBeat = Math.floor(offsetBeat / clickInterval);
       }
-      if (midiPlayback) ensureMidiCtx();
+      // A fresh MIDI sound engine on every Play: an old one can be silent after sleep without showing it
+      if (midiPlayback) ensureMidiCtx(true);
       updatePlayback();
     }
   }
@@ -8179,19 +8180,42 @@
   let audioHeartbeat = null;
   let lastAudioHeartbeat = Date.now();
 
+  /** Every sound engine is replaced the next time it's used (after a sleep, a new sound output, a stuck clock). */
+  function renewAudioEngines(reason) {
+    audioGeneration += 1;
+    console.log('[Audio]', reason, ': sound engines will be renewed');
+    if (midiPlayback && isPlaying) ensureMidiCtx();
+  }
+
+  /** A context that says "running" but whose clock stands still makes no sound (its output went away). */
+  function audioClockStuck(ctx, wallNow) {
+    if (!ctx || ctx.state !== 'running') { if (ctx) ctx._lastWall = null; return false; }
+    const stuck = ctx._lastWall != null && wallNow - ctx._lastWall >= 1500 && ctx.currentTime - ctx._lastClock < 0.1;
+    ctx._lastWall = wallNow;
+    ctx._lastClock = ctx.currentTime;
+    return stuck;
+  }
+
   function checkAudioWake() {
     const now = Date.now();
     if (now - lastAudioHeartbeat > AUDIO_WAKE_GAP_MS) {
-      audioGeneration += 1;
-      console.log('[Audio] woke after', Math.round((now - lastAudioHeartbeat) / 1000), 's: sound engines will be renewed');
-      if (midiPlayback && isPlaying) ensureMidiCtx();
+      renewAudioEngines(`woke after ${Math.round((now - lastAudioHeartbeat) / 1000)} s`);
+    } else if ([midiAudioCtx, metronomeCtx, scrubCtx].some((ctx) => audioClockStuck(ctx, now))) {
+      renewAudioEngines('a sound clock stopped');
     }
     lastAudioHeartbeat = now;
   }
 
+  /** WebKit keeps a context made outside a click muted: the next click or key wakes it. */
+  function resumeSuspendedAudio() {
+    for (const ctx of [midiAudioCtx, metronomeCtx, scrubCtx]) {
+      if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+    }
+  }
+
   /** The context itself if it's still good, else a new one (the old one is closed). */
-  function freshAudioCtx(ctx) {
-    if (ctx && ctx.state !== 'closed' && ctx.state !== 'interrupted' && ctx._generation === audioGeneration) return ctx;
+  function freshAudioCtx(ctx, renew = false) {
+    if (!renew && ctx && ctx.state !== 'closed' && ctx.state !== 'interrupted' && ctx._generation === audioGeneration) return ctx;
     if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {});
     const created = new (window.AudioContext || window.webkitAudioContext)();
     created._generation = audioGeneration;
@@ -8199,8 +8223,9 @@
   }
 
   // ──── MIDI Pitch Playback ────────────────────
-  function ensureMidiCtx() {
-    const ctx = freshAudioCtx(midiAudioCtx);
+  /** renew: a new context even if the old one looks fine (Play is a click, so the new one may sound). */
+  function ensureMidiCtx(renew = false) {
+    const ctx = freshAudioCtx(midiAudioCtx, renew);
     if (ctx !== midiAudioCtx) {
       stopAllMidiNotes();   // they belong to the old context
       midiAudioCtx = ctx;
@@ -10061,13 +10086,15 @@
     window.addEventListener('mouseup', handleMouseUp);
     window.addEventListener('blur', handleMouseUp);
     if (navigator.mediaDevices?.addEventListener) {
-      mediaDeviceChangeHandler = () => { handleMediaDeviceChange(); };
+      mediaDeviceChangeHandler = () => { renewAudioEngines('sound devices changed'); handleMediaDeviceChange(); };
       navigator.mediaDevices.addEventListener('devicechange', mediaDeviceChangeHandler);
     }
     autosaveInterval = setInterval(() => { if (hasUnsavedChanges) handleSave(); }, 10000);
     unregisterPendingSave = registerPendingSave(flushSave);   // closing the window waits for the last change
     lastAudioHeartbeat = Date.now();
     audioHeartbeat = setInterval(checkAudioWake, 1000);
+    window.addEventListener('pointerdown', resumeSuspendedAudio, true);
+    window.addEventListener('keydown', resumeSuspendedAudio, true);
   });
 
   onDestroy(() => {
@@ -10098,6 +10125,8 @@
     clearTimeout(quickSaveTimer);
     unregisterPendingSave?.();
     clearInterval(audioHeartbeat);
+    window.removeEventListener('pointerdown', resumeSuspendedAudio, true);
+    window.removeEventListener('keydown', resumeSuspendedAudio, true);
     stopAllMidiNotes();
     for (const ctx of [midiAudioCtx, metronomeCtx, scrubCtx]) {
       if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {});

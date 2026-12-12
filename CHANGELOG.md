@@ -2,6 +2,13 @@
 
 All notable changes to Ultrastar Creator Tool. Newest first.
 
+## Unreleased
+
+### 🐛 Fixed
+- **MIDI after sleep, second round**: MIDI notes could still stay silent after the Mac slept, for example when only
+  the display or a dock went to sleep. Each Play now starts a fresh MIDI sound engine, a change of sound devices or a
+  sound clock that stopped renews the sound engines, and a muted engine wakes up at the next click or key
+
 ## 5.0.3 (2026-12-09)
 
 ### ✨ New
