@@ -1143,7 +1143,8 @@
   }
 
   $: lineSpans = songLines(notes, isEditable);
-  $: if (lineMode && !isPlaying) showLineAtPlayhead(playbackBeat, lineSpans, canvasW);
+  // While the playhead is dragged the line stays still (it would re-zoom under the mouse); it follows on release
+  $: if (lineMode && !isPlaying && !playheadDrag) showLineAtPlayhead(playbackBeat, lineSpans, canvasW);
   $: lineNumber = lineMode && lineSpans.length ? lineAt(lineSpans, playbackBeat).index + 1 : 0;
 
   // Line view: the lyrics strip at the top (text as in Ultrastar DJ, lead-in bar timed as in UltraStar Deluxe)
@@ -1230,6 +1231,7 @@
 
   // Playhead drag / scrub
   let playheadDrag = false;
+  let linePlayheadGrab = false;   // Line: the last mousedown grabbed the playhead
   let scrubAudio = true; // hear audio while dragging playhead
   let scrubAudioBuffer = null; // decoded AudioBuffer for grain scrub
   let scrubCtx = null;         // AudioContext for scrub grains
@@ -3587,9 +3589,27 @@
     // Ignore right-click — let contextmenu handler deal with it
     if (event.button === 2) return;
 
-    // Line by line is a preview: a click only moves the playhead
+    // Line by line is a preview: a click moves the playhead. On a note it also picks that note and plays its pitch,
+    // so ↑/↓ can correct it (the only edit here: it doesn't change the line's width, so the view stays put).
     if (lineMode) {
+      // Grab the playhead to scrub, as in editing (a double-click on it doesn't leave Line)
+      linePlayheadGrab = !isPlaying && Math.abs(mx - beatToX(playbackBeat)) <= 10;
+      if (linePlayheadGrab) {
+        playheadDrag = true;
+        if (scrubAudio && scrubAudioBuffer) startScrubGrain(currentTimeSec);
+        return;
+      }
+      const hit = [...duet.byActiveSinger(notes, activeSinger)].reverse().find((note) => {
+        if (note.type === 'break' || !isEditable(note)) return false;
+        const nx = beatToX(note.startBeat);
+        const ny = pitchToY(note.pitch);
+        return mx >= nx && mx <= nx + note.duration * zoom && my >= ny - noteHeight / 2 && my <= ny + noteHeight / 2;
+      });
+      selectedNote = hit ? hit.id : null;
+      selectedNotes = hit ? new Set([hit.id]) : new Set();
+      if (hit) playNotePitch(hit.id);
       seekToTime(beatToTime(beat));
+      draw();
       return;
     }
 
@@ -7031,6 +7051,18 @@
         else stepLine(direction);
         return;
       }
+      if ((e.code === 'ArrowUp' || e.code === 'ArrowDown') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const note = selectedNote !== null && notes.find((n) => n.id === selectedNote && n.type !== 'break');
+        if (!note) return;
+        const step = (e.code === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 12 : 1);
+        pushUndo();
+        notes = notes.map((n) => (n.id === note.id ? { ...n, pitch: n.pitch + step } : n));
+        markUnsaved();
+        playNotePitch(note.id);
+        draw();
+        return;
+      }
       if (e.code === 'Escape') { e.preventDefault(); setViewMode('page'); return; }
       if (e.key.toLowerCase() === 'l' && plain) { e.preventDefault(); toggleLoop(); return; }
       if (e.key === '9' && plain) { e.preventDefault(); toggleMidiPlayback(); return; }
@@ -10329,7 +10361,7 @@
       </div>
     </div>
   {/if}
-  <div class="toolbar">
+  <div class="toolbar" class:line-mode={lineMode}>
     
 
     <!-- <div class="zoom-controls">
@@ -10620,7 +10652,7 @@
         <button class="tool-btn" class:tool-hidden={!showLoop} on:click={() => { console.log('[UI] togglePlayback'); toggleLoop(); }} class:active={loopEnabled} title="Loop (L)">
           <span class="mic-icon-wrap" class:mic-off={!loopEnabled}>🔁</span>
         </button>
-        <select class="mic-select" class:tool-hidden={hiddenTools.has('scrollMode')}
+        <select class="mic-select" class:tool-hidden={hiddenTools.has('scrollMode')} class:line-on={lineMode}
           value={viewMode} on:change={(e) => { setViewMode(e.target.value); e.target.blur(); }}
           title="How the view follows the playhead. Page: jumps a page at the edge. Scroll: the notes move, the playhead stays. Line: one line at a time, as in the game, so you see if the line breaks sit well">
           <option value="page">Page (1)</option>
@@ -10694,7 +10726,7 @@
       bind:this={canvasEl}
       on:mousedown={handleMouseDown}
       on:dblclick={(e) => {
-        if (lineMode) { setViewMode('page'); return; }   // back to editing, at the same spot
+        if (lineMode) { if (!linePlayheadGrab) setViewMode('page'); return; }   // back to editing, at the same spot
         if (_suppressNextDblClick) { _suppressNextDblClick = false; return; }
         // Also guard by actual pointer travel since last mousedown
         if (_mouseDownPos) {
@@ -12128,6 +12160,12 @@
     /* flex-wrap: wrap; */
   }
 
+  /* Line view is a preview, not editing: a green toolbar makes that clear at a glance */
+  .toolbar.line-mode {
+    background: #12301f;
+    border-color: #2f7a4a;
+  }
+
   .toolbar-toolset-wrapper {
     display: flex;
     flex-wrap: wrap;
@@ -13478,6 +13516,13 @@
     outline: none;
     appearance: none;
     -webkit-appearance: none;
+  }
+
+  .mic-select.line-on {
+    background: #1f7a40;
+    border-color: #3fbf6f;
+    color: #fff;
+    font-weight: 600;
   }
 
   .mic-opt {

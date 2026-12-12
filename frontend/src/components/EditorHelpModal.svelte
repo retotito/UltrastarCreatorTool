@@ -103,11 +103,13 @@
             <div class="row"><kbd>2</kbd> Scroll: the notes move, the playhead stays</div>
             <div class="row"><kbd>3</kbd> Line: one line at a time, as in the game</div>
             <div class="sub-rows">
-              <div class="row note">A preview, no editing (Page and Scroll use all the shortcuts here):</div>
+              <div class="row note">A preview: only the pitch can be changed (Page and Scroll use all the shortcuts here):</div>
               <div class="row"><kbd>←</kbd> <kbd>→</kbd> line before / after</div>
               <div class="row"><kbd>Shift+←→</kbd> seek ±1s</div>
               <div class="row"><kbd>Space</kbd> play / pause &nbsp;·&nbsp; <kbd>L</kbd> loop this line</div>
-              <div class="row"><kbd>Click</kbd> or scrollbar: move the playhead</div>
+              <div class="row"><kbd>Click</kbd> or scrollbar: move the playhead &nbsp;·&nbsp; drag it to scrub</div>
+              <div class="row"><kbd>Click</kbd> a note: hear its pitch</div>
+              <div class="row"><kbd>↑</kbd> <kbd>↓</kbd> pitch of that note ±1 &nbsp;·&nbsp; <kbd>Shift</kbd> ±12</div>
               <div class="row"><kbd>Esc</kbd> <kbd>1</kbd> or double-click: back to editing</div>
             </div>
           </div>

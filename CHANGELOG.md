@@ -4,6 +4,10 @@ All notable changes to Ultrastar Creator Tool. Newest first.
 
 ## Unreleased
 
+### ✨ New
+- **Line view, clearer and a bit more useful**: the toolbar and the view dropdown turn green, so you see at once that
+  you're in the preview. A click on a note plays its pitch, and ↑/↓ change it (Shift: an octave)
+
 ### 🐛 Fixed
 - **MIDI after sleep, second round**: MIDI notes could still stay silent after the Mac slept, for example when only
   the display or a dock went to sleep. Each Play now starts a fresh MIDI sound engine, a change of sound devices or a
