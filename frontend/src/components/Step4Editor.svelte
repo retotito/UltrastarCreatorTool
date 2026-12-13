@@ -8,7 +8,7 @@
   import FixSpacesModal from './FixSpacesModal.svelte';
   import { sessionId, generationResult, editorState, errorMessage, lyricsData, currentStep, uploadData, recordingActive, storageManagerOpen, editorHelpOpen, editorFindOpen, editorLayoutOpen, hiddenEditorTools } from '../stores/appStore.js';
   import { waveformPeaksCache } from '../stores/appStore.js';
-  import { getEditorData, getAudioUrl, saveEditorState, generateCleanedAudio, suggestVibrato, getLiveWordsWindow, updateMetadata } from '../services/api.js';
+  import { clientLog, getEditorData, getAudioUrl, saveEditorState, generateCleanedAudio, suggestVibrato, getLiveWordsWindow, updateMetadata } from '../services/api.js';
   import { SUPPORTED_LANGUAGES, languageHeader, parseLanguageHeader } from '../lib/languages';
   import { parseUltrastar, notesToUltrastar, singerNames, duetHeaderLines, DUET_HEADERS, cleanSyllable } from '../lib/ultrastar.js';
   import DuetModal from './DuetModal.svelte';
@@ -6552,6 +6552,7 @@
   function playMidiPitch(midiPitch, durationSec = 0.5) {
     ensureMidiCtx();
     const audioCtx = midiAudioCtx;
+    if (!audioCtx) return;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.connect(gain);
@@ -6721,8 +6722,7 @@
         const offsetBeat = playbackBeat - getMetronomeClickOffset();
         lastMetronomeBeat = Math.floor(offsetBeat / clickInterval);
       }
-      // A fresh MIDI sound engine on every Play: an old one can be silent after sleep without showing it
-      if (midiPlayback) ensureMidiCtx(true);
+      if (midiPlayback) ensureMidiCtx();
       updatePlayback();
     }
   }
@@ -8205,18 +8205,33 @@
   }
 
   // ──── Sound engines and sleep ────────────────
-  // After the computer sleeps, an audio context that stays open can come back silent or with its sound seconds late
-  // (macOS hands it a new output). The heartbeat notices the sleep, and each context is replaced the next time it's used.
+  // After the computer sleeps, the window's sound engines (audio contexts) can come back silent or seconds late: they
+  // still play into the sound output from before the sleep. A new engine joins that dead output too, as long as any of
+  // the old ones is still open; only when all are closed does the next one get the current output (that's why
+  // reopening the song helped). So on a wake all engines are closed first, and new ones are made once that's done.
   const AUDIO_WAKE_GAP_MS = 5000;
-  let audioGeneration = 0;
   let audioHeartbeat = null;
   let lastAudioHeartbeat = Date.now();
+  let audioClosing = null;   // while the old engines close: no sound, no new engine
 
-  /** Every sound engine is replaced the next time it's used (after a sleep, a new sound output, a stuck clock). */
+  /** Close every sound engine; each is made anew the next time it's needed (after a sleep, a new sound output, a
+   *  stuck clock). The song itself plays through its audio element, which isn't affected. */
   function renewAudioEngines(reason) {
-    audioGeneration += 1;
-    console.log('[Audio]', reason, ': sound engines will be renewed');
-    if (midiPlayback && isPlaying) ensureMidiCtx();
+    if (audioClosing) return;
+    if (!midiAudioCtx && !metronomeCtx && !scrubCtx) return;   // nothing to renew (the Mac kept napping)
+    clientLog('AUDIO', `${reason}: sound engines renewed (MIDI ${midiAudioCtx?.state ?? 'none'}, metronome ${metronomeCtx?.state ?? 'none'}, scrub ${scrubCtx?.state ?? 'none'})`);
+    console.log('[Audio]', reason, ': sound engines renewed');
+    stopAllMidiNotes();
+    stopScrubGrain();
+    // (the drag pitch sound has its own short-lived engine, closed right after each drag)
+    const open = [midiAudioCtx, metronomeCtx, scrubCtx].filter((ctx) => ctx && ctx.state !== 'closed');
+    midiAudioCtx = null;
+    metronomeCtx = null;
+    scrubCtx = null;
+    audioClosing = Promise.allSettled(open.map((ctx) => ctx.close())).then(() => {
+      audioClosing = null;
+      if (midiPlayback && isPlaying) ensureMidiCtx();
+    });
   }
 
   /** A context that says "running" but whose clock stands still makes no sound (its output went away). */
@@ -8245,22 +8260,22 @@
     }
   }
 
-  /** The context itself if it's still good, else a new one (the old one is closed). */
-  function freshAudioCtx(ctx, renew = false) {
-    if (!renew && ctx && ctx.state !== 'closed' && ctx.state !== 'interrupted' && ctx._generation === audioGeneration) return ctx;
-    if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {});
-    const created = new (window.AudioContext || window.webkitAudioContext)();
-    created._generation = audioGeneration;
-    return created;
+  /** The context itself if it's still good, else a new one; null while the old engines are closing (a moment). */
+  function freshAudioCtx(ctx) {
+    if (audioClosing) return null;
+    if (ctx && ctx.state !== 'closed' && ctx.state !== 'interrupted') return ctx;
+    if (ctx && ctx.state === 'interrupted') { renewAudioEngines('a sound engine was interrupted'); return null; }
+    return new (window.AudioContext || window.webkitAudioContext)();
   }
 
   // ──── MIDI Pitch Playback ────────────────────
-  /** renew: a new context even if the old one looks fine (Play is a click, so the new one may sound). */
-  function ensureMidiCtx(renew = false) {
-    const ctx = freshAudioCtx(midiAudioCtx, renew);
+  function ensureMidiCtx() {
+    const ctx = freshAudioCtx(midiAudioCtx);
+    if (!ctx) return;
     if (ctx !== midiAudioCtx) {
       stopAllMidiNotes();   // they belong to the old context
       midiAudioCtx = ctx;
+      clientLog('AUDIO', `new MIDI sound engine: ${ctx.state}, ${ctx.sampleRate} Hz`);
     }
     // A context first created outside a click (scrubbing, MIDI restored as on) starts suspended in WebKit and stays
     // silent until resumed.
@@ -8317,12 +8332,13 @@
   // ──── Metronome ────────────────────────────
   function ensureMetronomeCtx() {
     metronomeCtx = freshAudioCtx(metronomeCtx);
-    if (metronomeCtx.state === 'suspended') metronomeCtx.resume().catch(() => {});
+    if (metronomeCtx && metronomeCtx.state === 'suspended') metronomeCtx.resume().catch(() => {});
   }
 
   function playMetronomeClick(isDownbeat) {
     if (tapperOpen) return; // muted while tapper modal is open
     ensureMetronomeCtx();
+    if (!metronomeCtx) return;
     const osc = metronomeCtx.createOscillator();
     const gain = metronomeCtx.createGain();
     osc.connect(gain);
@@ -9616,6 +9632,7 @@
 
     // Create/reuse context
     scrubCtx = freshAudioCtx(scrubCtx);
+    if (!scrubCtx) return;
     if (scrubCtx.state === 'suspended') scrubCtx.resume().catch(() => {});
 
     const grainDuration = 0.05; // 50ms grain

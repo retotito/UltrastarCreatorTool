@@ -536,3 +536,13 @@ export async function getYouTubeSubtitles(sessionId, lang = '', auto = false, li
   const qs = new URLSearchParams({ lang, auto: auto ? 'true' : 'false', list_only: listOnly ? 'true' : 'false' });
   return request('GET', `/youtube-subtitles/${sessionId}?${qs}`);
 }
+
+/** A line for the app log (backend.log): what the window saw, for problems that only show on the user's computer
+ *  (sound after sleep). Never throws. */
+export function clientLog(area, message) {
+  fetch(`${BASE}/client-log`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ area, message }),
+  }).catch(() => {});
+}

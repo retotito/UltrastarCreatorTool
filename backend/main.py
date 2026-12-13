@@ -399,6 +399,16 @@ def _alignment_engine_label() -> str:
     return "Forced alignment (Tune Studio aligner)" if configured_engine() == "ctc" else "WhisperX"
 
 
+@app.post("/api/client-log")
+async def client_log(request: Request):
+    """A line from the window for the app log (sound after sleep and other things only the user's computer shows)."""
+    body = await request.json()
+    area = "".join(ch for ch in str(body.get("area") or "") if ch.isalnum() or ch == "_")[:20] or "CLIENT"
+    message = str(body.get("message") or "").replace("\n", " ")[:500]
+    log_step(area.upper(), message)
+    return {"ok": True}
+
+
 @app.get("/api/health")
 async def health_check():
     """Health check endpoint."""

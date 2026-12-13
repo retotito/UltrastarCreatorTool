@@ -2,6 +2,14 @@
 
 All notable changes to Ultrastar Creator Tool. Newest first.
 
+## Unreleased
+
+### 🐛 Fixed
+- **MIDI, metronome and scrubbing after sleep, third round**: in 5.0.4 they could still stay silent after the Mac
+  slept, until the song was opened again. A new sound engine kept playing into the sound output from before the sleep
+  as long as any old one was still open. After a wake all sound engines are now closed first, and new ones are made
+  once that's done, as when the song is opened again. Sound events go into the app log (`backend.log`, area AUDIO)
+
 ## 5.0.4 (2026-12-12)
 
 ### ✨ New
