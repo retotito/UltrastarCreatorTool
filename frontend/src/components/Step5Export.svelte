@@ -1,12 +1,13 @@
 <script>
   import { sessionId, generationResult, errorMessage, isProcessing, lyricsData, uploadData, currentStep } from '../stores/appStore.js';
-  import { getDownloadUrl, getAudioUrl, getExportAudioUrl, updateMetadata, getDownloadZipUrl,
+  import { getDownloadUrl, getAudioUrl, updateMetadata, getDownloadZipUrl,
            uploadCover, getCoverUrl, deleteCover, uploadBgImage, getBgImageUrl, deleteBgImage, saveAssetsMeta, getAssetsMeta,
            getEditorData, streamYouTubeVideo, deleteYouTubeVideo, getDownloadVideoUrl, exportToFolder, exportToFile, inTauriApp,
            getSongFolder, exportToSongFolder } from '../services/api.js';
   import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
   import { showConfirm } from '../stores/dialogStore.js';
   import TransferModal from './TransferModal.svelte';
+  import { saveSongAudio, savedAudioFormat, AUDIO_FORMAT_KEY, EXPORT_FOLDER_KEY } from '../lib/saveAudio.js';
   import { parseUltrastar } from '../lib/ultrastar.js';
   import { chartProblems, describeProblems } from '../lib/chartChecks.js';
   import { resetSession } from '../stores/appStore.js';
@@ -453,7 +454,6 @@
   }
 
   // ── Export location ──────────────────────────
-  const EXPORT_FOLDER_KEY = 'export_folder';   // where the last export went, for all songs
   let exportBusy = null;   // the busy window while an export is written: { title, status }
   // Exports that take a while: the ZIP and the audio files are encoded first
   const SLOW_KINDS = new Set(['zip', 'original', 'vocals', 'edited', 'instrumental']);
@@ -506,9 +506,7 @@
     : [];
 
   // MP3 plays in every game; UltraStar Play and Melody Mania recommend Ogg Vorbis. Remembered for all songs.
-  const AUDIO_FORMAT_KEY = 'export_audio_format';
-  let audioFormat = 'mp3';
-  try { if (localStorage.getItem(AUDIO_FORMAT_KEY) === 'ogg') audioFormat = 'ogg'; } catch { /* no storage: MP3 */ }
+  let audioFormat = savedAudioFormat();
   $: try { localStorage.setItem(AUDIO_FORMAT_KEY, audioFormat); } catch { /* the choice lasts until the app closes */ }
   $: audioExt = `.${audioFormat}`;
 
@@ -772,29 +770,19 @@
 
   async function downloadAudio(type) {
     const kind = type === 'cleaned' ? 'edited' : type;
-    const suffix = { vocals: ' [VOC]', instrumental: ' [INSTR]', edited: ' [Edited Vocals]' }[kind] || '';
-    const name = `${getBaseFilename()}${suffix}${audioExt}`;
-    if (await saveWithDialog(kind, name) !== null) return;
-    exportBusy = { title: busyTitle(kind), status: name };
-    let blob;
+    errorMessage.set('');
     try {
-      const response = await fetch(getExportAudioUrl($sessionId, kind, audioFormat));
-      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || `Couldn't download the ${kind} file`);
-      blob = await response.blob();
+      const saved = await saveSongAudio({ sessionId: $sessionId, kind, base: getBaseFilename(), format: audioFormat,
+                                          startFolder: exportLocation || lastExportFolder,
+                                          onBusy: name => { exportBusy = { title: busyTitle(kind), status: name }; } });
+      if (!saved) return;
+      if (saved.folder) rememberExportFolder(saved.folder);
+      notifyDownload(saved.path ? `✓ Saved ${saved.path}` : `✓ ${saved.name} downloaded`);
     } catch (e) {
       errorMessage.set(e.message);
-      return;
     } finally {
       exportBusy = null;
     }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(a.href);
-    notifyDownload(`✓ ${a.download} downloaded`);
   }
 
   function startOver() {

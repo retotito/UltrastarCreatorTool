@@ -2,8 +2,10 @@
   import TransferModal from './TransferModal.svelte';
   import { sessionId, uploadData, currentStep, isProcessing, processingStatus, errorMessage, lyricsData, generationResult, generationLog, generationShowPreview } from '../stores/appStore.js';
   import SongNameModal from './SongNameModal.svelte';
+  import { showConfirm } from '../stores/dialogStore.js';
+  import { saveSongAudio, songBaseName } from '../lib/saveAudio.js';
   import { languageHeader } from '../lib/languages';
-  import { inspectYouTube, streamYouTubeImport, newSession, uploadAudio, extractVocals, cancelExtractVocals, streamExtractVocals, uploadCorrectedVocals, uploadMixAudio, deleteAudio, getAudioUrl, resumeLastSession, getGenerationResult } from '../services/api.js';
+  import { inspectYouTube, streamYouTubeImport, newSession, uploadAudio, extractVocals, cancelExtractVocals, streamExtractVocals, uploadCorrectedVocals, uploadMixAudio, deleteAudio, getAudioUrl, getAssetsMeta, resumeLastSession, getGenerationResult } from '../services/api.js';
 
   let audioPlayerMix;
   let audioPlayerVocals;
@@ -94,6 +96,31 @@
   // While a file uploads or YouTube downloads, a window with a spinner blocks the page until it is done or
   // cancelled. Then "Which song is this?" asks for the names and languages and the file is named "Artist - Title".
   let youtubeLink = '';
+  let linkSession;       // the song youtubeLink was filled in for
+
+  $: if ($sessionId !== linkSession) void showSongLink($sessionId);
+
+  /** The link the song came from, in the YouTube field. Not over something typed meanwhile. */
+  async function showSongLink(id) {
+    const changed = linkSession !== undefined;
+    linkSession = id;
+    if (changed) youtubeLink = '';
+    if (!id) return;
+    const before = youtubeLink;
+    try {
+      const { youtube_url } = await getAssetsMeta(id);
+      if (linkSession === id && youtubeLink === before) youtubeLink = youtube_url || '';
+    } catch { /* the field stays empty */ }
+  }
+
+  /** Replacing the mix: what was made from the old audio stays, so say so first. */
+  function confirmReplace() {
+    const made = [$uploadData.hasVocals && 'vocals', hasInstrumental && 'instrumental', $generationResult && 'notes'].filter(Boolean);
+    const list = made.length > 1 ? `${made.slice(0, -1).join(', ')} and ${made[made.length - 1]}` : made[0];
+    return showConfirm("The current full mix is deleted once the new one is downloaded."
+      + (made.length ? ` The ${list} stay as they are. They were made from the old audio: if the new one is another version of the song, they may not fit.` : ''),
+      { title: 'Replace the full mix?', confirmLabel: 'Replace' });
+  }
   let transfer = null;   // { title, status, percent, cancel } while busy
 
   $: if (typeof document !== 'undefined') document.body.style.overflow = transfer ? 'hidden' : '';
@@ -141,7 +168,8 @@
 
   async function handleYouTube() {
     const link = youtubeLink.trim();
-    if (!link) return;
+    if (!link || $isProcessing) return;
+    if ($uploadData.hasOriginal && !(await confirmReplace())) return;
     const done = await runTransfer('Downloading from YouTube',
       'Getting the video… (the first time this also downloads the YouTube tools, about a minute)',
       async (control) => {
@@ -151,9 +179,10 @@
         return downloadFromYouTube(video.video_id, control);
       });
     if (!done) return;
+    linkSession = done.session_id;   // the link is set below
     sessionId.set(done.session_id);
     uploadData.update(d => ({ ...d, filename: done.filename, hasOriginal: true }));
-    youtubeLink = '';
+    youtubeLink = done.url || link;
     processingStatus.set('Audio downloaded from YouTube.');
     askForSong(done);   // done.language: what YouTube knows, if anything
   }
@@ -244,6 +273,22 @@
     extractPhase = '';
   }
 
+  // ── Download ─────────────────────────────────────────────
+  let saving = '';   // the file being written
+
+  async function handleSaveAudio(kind) {
+    errorMessage.set('');
+    try {
+      const saved = await saveSongAudio({ sessionId: $sessionId, kind, base: songBaseName($lyricsData.artist, $lyricsData.title),
+                                          onBusy: name => { saving = name; } });
+      if (saved) processingStatus.set(saved.path ? `✓ Saved ${saved.path}` : `✓ ${saved.name} downloaded`);
+    } catch (err) {
+      errorMessage.set(err.message);
+    } finally {
+      saving = '';
+    }
+  }
+
   // ── Delete ───────────────────────────────────────────────
   async function handleDeleteAudio(type) {
     errorMessage.set('');
@@ -320,6 +365,10 @@
     <TransferModal title={transfer.title} status={transfer.status} percent={transfer.percent} on:cancel={transfer.cancel} />
   {/if}
 
+  {#if saving}
+    <TransferModal title="Saving the audio file" status={saving} cancellable={false} />
+  {/if}
+
   {#if $sessionId && ($uploadData.hasOriginal || $uploadData.hasVocals) && !songModalOpen}
     <p class="song-line">
       🎵 <strong>{$lyricsData.artist || '?'} – {$lyricsData.title || '?'}</strong>
@@ -350,6 +399,9 @@
           <audio bind:this={audioPlayerMix} controls src={mixUrl}></audio>
         </div>
         <div class="card-actions">
+          <button class="btn btn-save" on:click={() => handleSaveAudio('original')} disabled={$isProcessing}>
+            ⬇ Download
+          </button>
           <button class="btn btn-delete" on:click={() => handleDeleteAudio('original')} disabled={$isProcessing}>
             🗑 Delete
           </button>
@@ -364,19 +416,20 @@
             <input type="file" accept="audio/*" on:change={(e) => { const f = e.target.files?.[0]; if (f) handleMixFile(f); e.target.value=''; }} hidden />
           </label>
         </div>
-
-        <div class="youtube-import">
-          <p class="upload-hint">or from a YouTube link</p>
-          <div class="youtube-row">
-            <input type="url" bind:value={youtubeLink} placeholder="https://www.youtube.com/watch?v=…"
-                   aria-label="YouTube link" disabled={$isProcessing}
-                   on:keydown={(e) => { if (e.key === 'Enter') handleYouTube(); }} />
-            <button class="btn btn-browse" on:click={handleYouTube}
-                    disabled={$isProcessing || !youtubeLink.trim()}>⬇ Download</button>
-          </div>
-          <p class="youtube-note">Audio only. Only download songs you have the right to use.</p>
-        </div>
       {/if}
+
+      <!-- Stays with a mix too: another link replaces it -->
+      <div class="youtube-import">
+        <p class="upload-hint">{$uploadData.hasOriginal ? 'Replace it from a YouTube link' : 'or from a YouTube link'}</p>
+        <div class="youtube-row">
+          <input type="url" bind:value={youtubeLink} placeholder="https://www.youtube.com/watch?v=…"
+                 aria-label="YouTube link" disabled={$isProcessing}
+                 on:keydown={(e) => { if (e.key === 'Enter') handleYouTube(); }} />
+          <button class="btn btn-browse" on:click={handleYouTube}
+                  disabled={$isProcessing || !youtubeLink.trim()}>{$uploadData.hasOriginal ? '🔄 Replace' : '⬇ Download'}</button>
+        </div>
+        <p class="youtube-note">Audio only. Only download songs you have the right to use.</p>
+      </div>
     </div>
 
     <!-- ── Vocals Card ── -->
@@ -396,6 +449,9 @@
           </div>
         {/if}
         <div class="card-actions">
+          <button class="btn btn-save" on:click={() => handleSaveAudio('vocals')} disabled={$isProcessing}>
+            ⬇ Download
+          </button>
           <button class="btn btn-delete" on:click={() => handleDeleteAudio('vocals')} disabled={$isProcessing}>
             🗑 Delete
           </button>
@@ -440,6 +496,9 @@
           </div>
         {/if}
         <div class="card-actions">
+          <button class="btn btn-save" on:click={() => handleSaveAudio('instrumental')} disabled={$isProcessing}>
+            ⬇ Download
+          </button>
           <button class="btn btn-delete" on:click={() => handleDeleteAudio('instrumental')} disabled={$isProcessing}>
             🗑 Delete
           </button>
@@ -647,6 +706,10 @@
   }
   .btn-browse:hover:not(.disabled) { background: #1a2e4a; }
   .btn-browse.disabled { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
+
+  .btn-save { background: #1a1a2e; color: #4fc3f7; border: 1px solid #1976d2; }
+  .btn-save:hover:not(:disabled) { background: #1a2e4a; }
+  .btn-save:disabled { opacity: 0.4; cursor: not-allowed; }
 
   .btn-delete {
     background: transparent;

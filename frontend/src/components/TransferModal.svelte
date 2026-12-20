@@ -8,6 +8,7 @@
   export let title = '';
   export let status = '';
   export let percent = null;   // null: no percentage yet, an indeterminate bar
+  export let cancellable = true;
 
   const dispatch = createEventDispatcher();
 </script>
@@ -22,7 +23,9 @@
     {:else}
       <progress></progress>
     {/if}
-    <button class="transfer-cancel" on:click={() => dispatch('cancel')}>Cancel</button>
+    {#if cancellable}
+      <button class="transfer-cancel" on:click={() => dispatch('cancel')}>Cancel</button>
+    {/if}
   </div>
 </div>
 

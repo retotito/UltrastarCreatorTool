@@ -2192,10 +2192,13 @@ async def export_to_file(session_id: str, request: Request):
     from services.youtube import video_id as _video_id
     _require_this_app(request)
     session = sessions.get(session_id)
-    if not session or not session.get("result"):
-        raise HTTPException(status_code=404, detail="No files generated yet")
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
     body = await request.json()
     kind = str(body.get("kind") or "")
+    # Step 1 saves audio files before there are any notes
+    if not session.get("result") and kind not in ("original", "vocals", "edited", "instrumental"):
+        raise HTTPException(status_code=404, detail="No files generated yet")
 
     def work():
         if kind == "usdb":
@@ -2239,7 +2242,7 @@ async def export_audio_download(session_id: str, kind: str, audio_format: str = 
     if kind not in ("original", "vocals", "edited", "instrumental"):
         raise HTTPException(status_code=404, detail=f"No {kind} file")
     try:
-        include = {k: k == kind for k in ("vocals", "edited", "instrumental", "summary", "midi", "video")}
+        include = {k: k == kind for k in ("original", "vocals", "edited", "instrumental", "summary", "midi", "video")}
         files, temps = await asyncio.to_thread(_export_files, session, include, audio_format)
     except ExportTargetError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -2390,6 +2393,9 @@ async def youtube_import_stream(video_id: str, session_id: str = ""):
             return
         target_id = session_id or str(uuid.uuid4())[:8]
         folder = os.path.join(UPLOAD_DIR, target_id)
+        os.makedirs(folder, exist_ok=True)
+        # Downloaded and converted apart from the song's files: a failed or cancelled download leaves its mix alone
+        staging = tempfile.mkdtemp(prefix="youtube_", dir=folder)
         updates: "queue.Queue" = queue.Queue()
         outcome: dict = {}
         cancelled = threading.Event()  # set when the client goes away (Cancel in Step 1 closes the stream)
@@ -2405,12 +2411,12 @@ async def youtube_import_stream(video_id: str, session_id: str = ""):
                 def progress(done, total):
                     if total:
                         updates.put(("download", "Downloading the audio…", min(99, int(done * 100 / total))))
-                path = yt.download_audio(video_id, folder, progress, cancelled)
+                path = yt.download_audio(video_id, staging, progress, cancelled)
                 if cancelled.is_set():
                     raise YouTubeCancelled()
                 updates.put(("convert", "Converting the audio…", None))
                 name = _safe_filename(f"{details['artist']} - {details['title']}" if details["artist"] else details["title"])
-                named = os.path.join(folder, name + os.path.splitext(path)[1])
+                named = os.path.join(staging, name + os.path.splitext(path)[1])
                 os.replace(path, named)
                 outcome["file"], outcome["filename"] = _normalize_audio_to_wav(named, os.path.basename(named))
                 outcome["details"] = details
@@ -2422,7 +2428,7 @@ async def youtube_import_stream(video_id: str, session_id: str = ""):
                 outcome["subtitle_tracks"] = tracks
                 if tracks and not cancelled.is_set():
                     updates.put(("subtitles", "Loading the video's subtitles…", None))
-                    subs_folder = os.path.join(folder, "subtitles")
+                    subs_folder = os.path.join(staging, "subtitles")
                     try:
                         text = vtt_to_lyrics(yt.subtitles(video_id, tracks[0], subs_folder))
                         if text:
@@ -2436,11 +2442,10 @@ async def youtube_import_stream(video_id: str, session_id: str = ""):
             except Exception as e:  # unexpected: show it rather than hang
                 outcome["error"] = f"{type(e).__name__}: {e}"
             finally:
+                if cancelled.is_set() or "error" in outcome:
+                    # a new session that never started: leave nothing behind
+                    shutil.rmtree(staging if session_id else folder, ignore_errors=True)
                 if cancelled.is_set():
-                    if not session_id:  # a new session that never started: leave nothing behind
-                        shutil.rmtree(folder, ignore_errors=True)
-                    elif outcome.get("file"):
-                        os.remove(outcome["file"])
                     log_step("YOUTUBE", f"Download of {video_id} cancelled")
                 updates.put(None)
 
@@ -2458,6 +2463,8 @@ async def youtube_import_stream(video_id: str, session_id: str = ""):
                 yield send(phase, message, percent=percent)
         except BaseException:  # client disconnected (asyncio.CancelledError / GeneratorExit)
             cancelled.set()
+            if outcome.get("file"):   # the thread may be done already: then it doesn't clean up
+                shutil.rmtree(staging if session_id else folder, ignore_errors=True)
             raise
 
         if "error" in outcome:
@@ -2470,16 +2477,25 @@ async def youtube_import_stream(video_id: str, session_id: str = ""):
                 "id": target_id, "original_audio": None, "vocal_audio": None, "lyrics": None,
                 "status": "uploaded", "created_at": time.time(),
             }
-        session["original_audio"] = outcome["file"]
-        session["filename"] = outcome["filename"]
+        from services.mix_replacement import has_lyrics, put_mix
+        put_mix(session, outcome["file"], folder)
+        shutil.rmtree(staging, ignore_errors=True)
+        if session.get("video_file") and session.get("video_source") != video_id:   # the previous link's video
+            _drop_video(session)
         session["youtube_url"] = details["url"]
         session["youtube_thumbnail"] = details["thumbnail"]
         from services.song_details import mark_new_song
         mark_new_song(session, {"youtube_title": details["video_title"]}, details)
         if details["language"] and not session.get("language"):
             session["language"] = details["language"]
+        keep_lyrics = has_lyrics(session)   # the YouTube tab's button then loads the new video's subtitles
+        previous_subtitles = (session.get("youtube_subtitles") or {}).get("text")
         session["youtube_subtitles"] = {"tracks": outcome.get("subtitle_tracks") or [], "track": None, "text": ""}
-        if outcome.get("subtitles"):
+        if previous_subtitles and not keep_lyrics:   # the previous video's, unchanged
+            from services.lyrics_sources import merge
+            session["lyrics_sources"] = merge(session.get("lyrics_sources") or {}, {"sides": {"left": {"youtube": {
+                "text": "", "marks": [], "dividers": [], "info": None}}}})
+        if outcome.get("subtitles") and not keep_lyrics:
             from services.lyrics_sources import merge
             track, text = outcome["subtitles"]
             session["youtube_subtitles"].update(track=track, text=text)
@@ -2493,8 +2509,8 @@ async def youtube_import_stream(video_id: str, session_id: str = ""):
             log_step("YOUTUBE", f"Session {target_id}: lyrics from the subtitles ({track['label']}, {lines} lines)")
         _update_txt_asset_headers(session)
         save_session(target_id)
-        log_step("YOUTUBE", f"Session {target_id}: audio from {details['url']} → {outcome['filename']}")
-        yield send("done", "Audio downloaded.", session_id=target_id, filename=outcome["filename"],
+        log_step("YOUTUBE", f"Session {target_id}: audio from {details['url']} → {session['filename']}")
+        yield send("done", "Audio downloaded.", session_id=target_id, filename=session["filename"],
                    artist=session.get("artist", ""), title=session.get("title", ""),
                    song_confirmed=session.get("song_confirmed", True),
                    language=session.get("language"), language2=session.get("language2"), url=details["url"], thumbnail=details["thumbnail"])

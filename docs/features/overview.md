@@ -67,7 +67,8 @@ What the app can do, in full. The short version is in the [README](../../README.
 - **Session persistence** — projects survive server restarts
 - **Import** — existing charts with their duets, video link and notes kept; USDB's pitches are converted automatically
 - **Open song folder** (desktop app) — pick a song's folder from your collection; the app finds the `.txt` and the audio, vocals, instrumental, cover and video its headers name (`services/song_folder.py`). A folder with several `.txt` files asks which one. The picker starts where the last song folder was
-- **YouTube link** — instead of uploading a file: audio, artist, title and language come from the video
+- **YouTube link** — instead of uploading a file: audio, artist, title and language come from the video. With a full mix already there, a link replaces it (`services/mix_replacement.py`): the old mix goes only once the new one is ready; vocals, instrumental, notes and lyrics stay
+- **Download audio in Step 1** — full mix, vocals and instrumental, in the export's audio format
 
 ## Export
 - **Song Assets** — attach a cover image (480×480), background image (1920×1080), and video filename to the song; both images go through an interactive **crop tool** (pan + zoom) before upload

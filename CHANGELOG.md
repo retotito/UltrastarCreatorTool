@@ -4,6 +4,12 @@ All notable changes to Ultrastar Creator Tool. Newest first.
 
 ## Unreleased
 
+### ✨ New
+- **Replace the full mix from YouTube**: the YouTube field in Step 1 stays there when the song has a full mix, with the
+  song's link in it. Another link replaces the mix, after a question; the old one is kept until the new one is ready
+- **Download the audio in Step 1**: the full mix, vocals and instrumental each have a Download button, also before there
+  are any notes. They are saved as MP3 or OGG, as chosen in the export step
+
 ### 🔧 Improved
 - **Lyrics from the vocals come in song lines**: Whisper's text had very long lines (up to 47 words). A new line now
   starts where the singer pauses, and lines of more than 10 words are split
