@@ -4,8 +4,9 @@
    * selected source, its text, and "Generate UltraStar file". Each side has its own texts (`sources`, kept in
    * Step 2), so the two sides can be compared and edited independently.
    */
-  import { createEventDispatcher, onMount, onDestroy } from 'svelte';
+  import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
   import CodeMirror from 'codemirror';
+  import { findMatches, isMac, matchFrom, searchPattern } from '../lib/lyricsTools.js';
 
   export let side = 'left';
   export let tab = 'lrclib';
@@ -135,6 +136,84 @@
     editor.focus();
   }
 
+  // ── Search (⌘F / Ctrl+F, or 🔍) ─────────────────────────
+  // All matches are tinted by an overlay, the current one is the selection. No text marks: those are the user's colours.
+  let searchOpen = false;
+  let query = '';
+  let searchInput;
+  let matches = [];
+  let current = -1;
+  let overlay = null;
+
+  $: matches = searchOpen ? findMatches(text, query) : [];
+  $: if (current >= matches.length) current = matches.length - 1;
+  $: if (editor) tintMatches(searchOpen ? query : '');
+
+  function tintMatches(words) {
+    if (overlay) editor.removeOverlay(overlay);
+    overlay = null;
+    const pattern = searchPattern(words);
+    if (!pattern) return;
+    overlay = {
+      token(stream) {
+        pattern.lastIndex = stream.pos;
+        const match = pattern.exec(stream.string);
+        if (match?.index === stream.pos) {
+          stream.pos += match[0].length;
+          return 'lyrics-match';
+        }
+        if (match) stream.pos = match.index;
+        else stream.skipToEnd();
+        return null;
+      },
+    };
+    editor.addOverlay(overlay);
+  }
+
+  /** Opens the search, with the selected words in it; when it is open already, goes back to its field. */
+  export async function openSearch() {
+    const selected = editor.getSelection();
+    if (selected.trim() && !selected.includes('\n')) query = selected;
+    searchOpen = true;
+    await tick();
+    searchInput?.focus();
+    searchInput?.select();
+    search();
+  }
+
+  function closeSearch() {
+    searchOpen = false;
+    editor.focus();
+  }
+
+  function show(index) {
+    current = index;
+    if (index < 0) return;
+    editor.setSelection(matches[index].from, matches[index].to, { scroll: false });
+    editor.scrollIntoView(matches[index], 80);
+  }
+
+  /** While typing: the first match from where the cursor is. */
+  async function search() {
+    await tick();   // `matches` is up to date then
+    show(matchFrom(matches, editor.getCursor('from')));
+  }
+
+  function step(direction) {
+    if (!matches.length) return;
+    // From the cursor, so it goes on from where the user clicked or edited meanwhile
+    const next = matchFrom(matches, editor.getCursor(direction > 0 ? 'to' : 'from'));
+    const before = editor.getCursor('from');
+    if (direction > 0) return show(next);
+    const isNext = ({ from }) => CodeMirror.cmpPos(from, before) >= 0;
+    show((isNext(matches[next]) ? next - 1 + matches.length : matches.length - 1) % matches.length);
+  }
+
+  function searchKey(e) {
+    if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeSearch(); }
+  }
+
   onMount(() => {
     editor = CodeMirror.fromTextArea(textarea, { lineNumbers: true, lineWrapping: true, mode: null });
     editor.on('change', (cm) => {
@@ -160,7 +239,7 @@
   }
 </script>
 
-<div class="lyrics-panel lyrics-column" data-side={side}>
+<div class="lyrics-panel lyrics-column" class:searching={searchOpen} data-side={side} on:focusin={() => dispatch('active')}>
   <div class="panel-tabs" role="tablist" aria-label="Lyrics source ({side})">
     {#each tabs as t (t.id)}
       <button role="tab" class="panel-tab" class:active={t.id === tab} aria-selected={t.id === tab}
@@ -231,7 +310,21 @@
 
   <textarea bind:this={textarea} rows="15" aria-label="Lyrics ({side}, {tab})"></textarea>
 
+  {#if searchOpen}
+    <div class="search-bar" role="search">
+      <input type="text" bind:this={searchInput} bind:value={query} on:input={search} on:keydown={searchKey}
+             placeholder="Search in this text" aria-label="Search in the {side} text" autocomplete="off" spellcheck="false" />
+      <span class="search-count" aria-live="polite">
+        {#if query.trim()}{matches.length ? `${current + 1} / ${matches.length}` : 'Not found'}{/if}
+      </span>
+      <button on:click={() => step(-1)} disabled={!matches.length} title="Previous (Shift+Enter)" aria-label="Previous">↑</button>
+      <button on:click={() => step(1)} disabled={!matches.length} title="Next (Enter)" aria-label="Next">↓</button>
+      <button on:click={closeSearch} title="Close (Esc)" aria-label="Close the search">✕</button>
+    </div>
+  {/if}
+
   <div class="color-controls">
+    <button class="color-btn" on:click={openSearch} title="Search in this text ({isMac ? '⌘F' : 'Ctrl+F'})" aria-label="Search">🔍</button>
     <button class="color-btn yellow" on:click={() => colorSelection('#ffff0080')} title="Highlight in yellow">🟨</button>
     <button class="color-btn red" on:click={() => colorSelection('#ff000080')} title="Highlight in red">🟥</button>
     <button class="color-btn green" on:click={() => colorSelection('#00ff0080')} title="Highlight in green">🟩</button>
@@ -291,6 +384,18 @@
   .btn-transcribe:hover:not(:disabled) { background: #8e24aa; }
   .btn-generate { padding: 0.9rem 2rem; font-size: 1rem; }
   .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .search-bar { display: flex; align-items: center; gap: 0.35rem; }
+  .search-bar input {
+    flex: 1; min-width: 0; background: #11111d; color: #e0e0e0; border: 1px solid #444; border-radius: 6px;
+    padding: 0.4rem 0.6rem; font-size: 0.85rem;
+  }
+  .search-bar input:focus { outline: none; border-color: #4a90e2; }
+  .search-bar button {
+    background: #1a1a1a; color: #e0e0e0; border: 1px solid #444; border-radius: 4px; padding: 0.35rem 0.6rem; cursor: pointer;
+  }
+  .search-bar button:hover:not(:disabled) { background: #252525; border-color: #666; }
+  .search-bar button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .search-count { color: #999; font-size: 0.8rem; min-width: 4.2rem; text-align: center; white-space: nowrap; }
   .color-controls { display: flex; gap: 0.5rem; flex-wrap: wrap; }
   .color-btn {
     padding: 0.5rem 0.75rem; border: 1px solid #444; border-radius: 4px; background: #1a1a1a;

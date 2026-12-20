@@ -14,6 +14,7 @@
   import { sessionId, lyricsData, uploadData, currentStep, isProcessing, processingStatus, errorMessage, generationModalOpen, generationUseCleaned, generationResult } from '../stores/appStore.js';
   import { showConfirm } from '../stores/dialogStore.js';
   import { isDuet } from '../lib/ultrastar.js';
+  import { isMac, lyricsShortcut } from '../lib/lyricsTools.js';
   import { SUPPORTED_LANGUAGES } from '../lib/languages';
   import { getGoogleKeyStatus, getGoogleLyrics, getYouTubeSubtitles, submitLyrics, searchLyricsOnline, getLyricsSources, saveLyricsSources, getTestLyrics, hyphenateLyrics, transcribeAudio, cancelTranscribe, getAudioUrl, updateMetadata, getEditorData, generateEmptyUltrastar } from '../services/api.js';
 
@@ -498,6 +499,36 @@
     }
   }
 
+  // ── Keys: the players and the search, also while typing in a text field ──
+  const players = {};   // 'mix' | 'vocals' | 'cleaned' → <audio>
+  const panels = {};    // side → LyricsPanel
+  let activeSide = 'left';   // the side used last: ⌘F searches there
+  const altKey = isMac ? '⌥' : 'Alt+';
+  const cleanedKey = isMac ? '⇧⌥V' : 'Shift+Alt+V';
+
+  /** Only one player at a time, however it was started. */
+  function pauseOthers(kind) {
+    for (const [other, player] of Object.entries(players)) if (other !== kind) player?.pause();
+  }
+
+  function handleShortcut(e) {
+    const action = lyricsShortcut(e);
+    if (!action) return;
+    if (action === 'find') {
+      if (versionsOpen || googleKeyOpen || transcribeModalOpen || whisperFallbackWarning || $generationModalOpen) return;
+      e.preventDefault();
+      e.stopPropagation();
+      panels[activeSide]?.openSearch();
+      return;
+    }
+    e.preventDefault();   // no "ƒ" or "√" in the text
+    e.stopPropagation();
+    const player = players[action];
+    if (!player || e.repeat) return;
+    if (player.paused) player.play().catch(() => { /* paused again before it started, or no file */ });
+    else player.pause();
+  }
+
   // ── Text field look (CodeMirror is styled globally: it lives in LyricsPanel) ──
   let zebraStyleEl = null;
   onMount(() => {
@@ -520,6 +551,9 @@
       .lyrics-column .CodeMirror-focused .CodeMirror-selected { background: rgba(79, 140, 255, 0.45); }
       .lyrics-column .CodeMirror-focused .CodeMirror-selectedtext,
       .lyrics-column .CodeMirror-selectedtext { color: #ffffff; }
+      .lyrics-column .cm-lyrics-match { background: rgba(255, 213, 79, 0.3); border-radius: 2px; }
+      .lyrics-column.searching .CodeMirror-selected,
+      .lyrics-column.searching .CodeMirror-focused .CodeMirror-selected { background: rgba(255, 145, 0, 0.85); }
       .lyrics-column .CodeMirror-code > div:nth-child(even) .CodeMirror-line,
       .lyrics-column .CodeMirror-code > div:nth-child(even) .CodeMirror-gutter-wrapper { background: rgba(255, 255, 255, 0.08); }
       .lyrics-column .CodeMirror-code > div.cm-line-divider .CodeMirror-line,
@@ -541,6 +575,9 @@
     }
   });
 </script>
+
+<svelte:window on:keydown|capture={handleShortcut} />
+
 <div class="step-content">
   <style>
     .lang-warning {
@@ -678,13 +715,13 @@
   {#if mixUrl || vocalsUrl || cleanedUrl}
     <div class="players">
       {#if mixUrl}
-        <div class="player-row"><span class="player-label">🎵 Full mix</span><audio controls preload="none" src={mixUrl}></audio></div>
+        <div class="player-row"><span class="player-label">🎵 Full mix <kbd>{altKey}F</kbd></span><audio bind:this={players.mix} on:play={() => pauseOthers('mix')} controls preload="none" src={mixUrl}></audio></div>
       {/if}
       {#if vocalsUrl}
-        <div class="player-row"><span class="player-label">🎤 Vocals</span><audio controls preload="none" src={vocalsUrl}></audio></div>
+        <div class="player-row"><span class="player-label">🎤 Vocals <kbd>{altKey}V</kbd></span><audio bind:this={players.vocals} on:play={() => pauseOthers('vocals')} controls preload="none" src={vocalsUrl}></audio></div>
       {/if}
       {#if cleanedUrl}
-        <div class="player-row"><span class="player-label">✨ Cleaned vocals</span><audio controls preload="none" src={cleanedUrl}></audio></div>
+        <div class="player-row"><span class="player-label">✨ Cleaned vocals <kbd>{cleanedKey}</kbd></span><audio bind:this={players.cleaned} on:play={() => pauseOthers('cleaned')} controls preload="none" src={cleanedUrl}></audio></div>
       {/if}
     </div>
   {/if}
@@ -692,6 +729,8 @@
   <div class="lyrics-comparison-container">
     {#each ['left', 'right'] as side (side)}
       <LyricsPanel
+        bind:this={panels[side]}
+        on:active={() => activeSide = side}
         {side}
         tab={tabs[side]}
         tabs={tabList}
@@ -803,7 +842,8 @@
   .song-row .language-group { flex: 0 1 220px; }
   .players { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.25rem 0 1rem; }
   .player-row { display: flex; align-items: center; gap: 0.75rem; }
-  .player-label { flex: 0 0 130px; color: #bbb; font-size: 0.85rem; }
+  .player-label kbd { color: #888; border: 1px solid #444; border-radius: 4px; padding: 0 0.3rem; font-size: 0.72rem; font-family: inherit; white-space: nowrap; }
+  .player-label { flex: 0 0 180px; color: #bbb; font-size: 0.85rem; }
   .player-row audio { flex: 1; min-width: 0; height: 34px; }
 
   .warning-modal {

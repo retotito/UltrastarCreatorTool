@@ -12,6 +12,7 @@ What the app can do, in full. The short version is in the [README](../../README.
 - **Syllables** — split as they are sung, for each language and line by line in two-language songs
 - **BPM detection** — automatic tempo analysis with beat-phase alignment
 - **Lyrics from several sources** — published lyrics (LRCLIB), Whisper on the vocals, or a YouTube video's subtitles
+- **Keys in the lyrics step** — ⌥F / ⌥V / ⇧⌥V (Alt on Windows) play and pause the full mix, vocals and cleaned vocals while typing, one at a time; ⌘F (Ctrl+F) or 🔍 searches the text field used last
 - **One-click generation** — audio → Ultrastar format in minutes, with real progress
 
 ## Piano Roll Editor

@@ -9,6 +9,10 @@ All notable changes to Ultrastar Creator Tool. Newest first.
   song's link in it. Another link replaces the mix, after a question; the old one is kept until the new one is ready
 - **Download the audio in Step 1**: the full mix, vocals and instrumental each have a Download button, also before there
   are any notes. They are saved as MP3 or OGG, as chosen in the export step
+- **Play the audio while you edit the lyrics**: ⌥F (Alt+F on Windows) starts and pauses the full mix, ⌥V the vocals and
+  ⇧⌥V the cleaned vocals, also while you type. Starting one pauses the others
+- **Search in the lyrics**: ⌘F (Ctrl+F) or the 🔍 button searches the text you're in. Enter goes to the next place,
+  Shift+Enter to the one before
 
 ### 🔧 Improved
 - **Lyrics from the vocals come in song lines**: Whisper's text had very long lines (up to 47 words). A new line now
