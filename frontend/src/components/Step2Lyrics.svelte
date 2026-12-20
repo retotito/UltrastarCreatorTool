@@ -1,7 +1,7 @@
 <script>
   /**
-   * Step 2: the song's artist, title and language, and its lyrics from up to three sources (LRCLIB,
-   * Whisper on the vocals, Whisper on the cleaned vocals) shown as tabs on two sides for comparing.
+   * Step 2: the song's artist, title and language, and its lyrics from several sources (YouTube,
+   * LRCLIB, Whisper on the vocals or the cleaned vocals, Google) shown as tabs on two sides for comparing.
    * Either side generates the UltraStar file from the text it shows; the text is hyphenated on the way
    * (words the user split stay as they are). See docs/plans/step2-lyrics-tabs.md.
    */
@@ -10,11 +10,12 @@
   import 'codemirror/lib/codemirror.css';
   import LyricsPanel from './LyricsPanel.svelte';
   import LyricsVersionsModal from './LyricsVersionsModal.svelte';
+  import GoogleKeyModal from './GoogleKeyModal.svelte';
   import { sessionId, lyricsData, uploadData, currentStep, isProcessing, processingStatus, errorMessage, generationModalOpen, generationUseCleaned, generationResult } from '../stores/appStore.js';
   import { showConfirm } from '../stores/dialogStore.js';
   import { isDuet } from '../lib/ultrastar.js';
   import { SUPPORTED_LANGUAGES } from '../lib/languages';
-  import { getYouTubeSubtitles, submitLyrics, searchLyricsOnline, getLyricsSources, saveLyricsSources, getTestLyrics, hyphenateLyrics, transcribeAudio, cancelTranscribe, getAudioUrl, updateMetadata, getEditorData, generateEmptyUltrastar } from '../services/api.js';
+  import { getGoogleKeyStatus, getGoogleLyrics, getYouTubeSubtitles, submitLyrics, searchLyricsOnline, getLyricsSources, saveLyricsSources, getTestLyrics, hyphenateLyrics, transcribeAudio, cancelTranscribe, getAudioUrl, updateMetadata, getEditorData, generateEmptyUltrastar } from '../services/api.js';
 
   // ── Song ────────────────────────────────────────────────
   let artist = $lyricsData.artist || '';
@@ -38,12 +39,12 @@
   // Each side has its own texts per source, so the two sides are compared and edited independently; nothing is
   // filled in on its own: the user loads LRCLIB or Whisper into a side.
   const EMPTY = () => ({ text: '', marks: [], dividers: [], info: null });
-  const SIDE = () => ({ lrclib: EMPTY(), youtube: EMPTY(), vocals: EMPTY(), cleaned: EMPTY() });
+  const SIDE = () => ({ lrclib: EMPTY(), youtube: EMPTY(), vocals: EMPTY(), cleaned: EMPTY(), google: EMPTY() });
   let sides = { left: SIDE(), right: SIDE() };
   let tabs = { left: 'lrclib', right: 'vocals' };
   let sourcesLoadedFor = null;
   let sourcesReady = false;
-  const IDLE = () => ({ lrclib: false, youtube: false, vocals: false, cleaned: false });
+  const IDLE = () => ({ lrclib: false, youtube: false, vocals: false, cleaned: false, google: false });
   let hasYoutube = false;              // imported from a YouTube link: its subtitles are a source
   let subtitleTracks = [];             // [{ lang, auto, language, label }] of the video
   let bestTrack = null;                // the one in the song's language (preselected)
@@ -159,11 +160,15 @@
     { id: 'lrclib', label: 'LRCLIB' },
     { id: 'vocals', label: 'Vocals' },
     ...(hasCleaned ? [{ id: 'cleaned', label: 'Cleaned vocals' }] : []),
+    ...(GOOGLE_TAB ? [{ id: 'google', label: 'Google' }] : []),
   ];
   // A side left on "Cleaned vocals" when there is no cleanup (any more) shows the vocals.
   // A side left on "YouTube" for a song that isn't from YouTube shows LRCLIB.
   $: if (sourcesReady && !hasYoutube && (tabs.left === 'youtube' || tabs.right === 'youtube')) {
     tabs = { left: tabs.left === 'youtube' ? 'lrclib' : tabs.left, right: tabs.right === 'youtube' ? 'lrclib' : tabs.right };
+  }
+  $: if (!GOOGLE_TAB && (tabs.left === 'google' || tabs.right === 'google')) {
+    tabs = { left: tabs.left === 'google' ? 'vocals' : tabs.left, right: tabs.right === 'google' ? 'vocals' : tabs.right };
   }
   $: if (!hasCleaned && (tabs.left === 'cleaned' || tabs.right === 'cleaned')) {
     tabs = { left: tabs.left === 'cleaned' ? 'vocals' : tabs.left, right: tabs.right === 'cleaned' ? 'vocals' : tabs.right };
@@ -307,6 +312,38 @@
       updateSource(side, 'youtube', { info: { message: err.message.replace(/^API error \d+: /, '') } });
     } finally {
       setBusy(side, 'youtube', false);
+    }
+  }
+
+  // ── Google ──────────────────────────────────────────────
+  // The only lyrics source that sends the vocals away: only with the user's own key, and only on a click.
+  // Only in the dev version: Google's terms don't clearly allow it in an app for everyone (18+, no consumer use).
+  const GOOGLE_TAB = import.meta.env.DEV;
+  let hasGoogleKey = false;
+  let googleKeyOpen = false;
+
+  async function checkGoogleKey() {
+    try { hasGoogleKey = (await getGoogleKeyStatus()).has_key; } catch { /* the tab offers the setup */ }
+  }
+
+  async function handleGoogle(side) {
+    const id = $sessionId;
+    if (!hasVocals) { errorMessage.set('No vocals yet: extract or upload them in Step 1.'); return; }
+    if (sides[side].google.text.trim() && !(await showConfirm(
+      'Ask Google again and replace this text?', { title: 'Lyrics with Google', confirmLabel: 'Replace' },
+    ))) return;
+    setBusy(side, 'google', true);
+    try {
+      const found = await getGoogleLyrics(id, hasCleaned);
+      if (id !== $sessionId) return;
+      updateSource(side, 'google', {
+        text: found.text, marks: [], dividers: [],
+        info: { message: `Google: ${found.words} words, ${found.lines} lines — check and correct below` },
+      });
+    } catch (err) {
+      if (id === $sessionId) updateSource(side, 'google', { info: { message: err.message.replace(/^API error \d+: /, '') } });
+    } finally {
+      setBusy(side, 'google', false);
     }
   }
 
@@ -465,6 +502,7 @@
   let zebraStyleEl = null;
   onMount(() => {
     unregisterPendingSave = registerPendingSave(flushPending);
+    if (GOOGLE_TAB) checkGoogleKey();
     if (zebraStyleEl) return;
     zebraStyleEl = document.createElement('style');
     zebraStyleEl.setAttribute('data-step2-cm-zebra', 'true');
@@ -669,6 +707,9 @@
         on:versions={() => openVersions(side)}
         on:transcribe={(e) => handleTranscribe(side, e)}
         on:subtitles={(e) => handleSubtitles(side, e)}
+        on:google={() => handleGoogle(side)}
+        on:googlekey={() => googleKeyOpen = true}
+        {hasGoogleKey}
         {subtitleTracks}
         {bestTrack}
         on:generate={handleGenerate}
@@ -683,6 +724,11 @@
   </div>
 
 </div>
+
+{#if googleKeyOpen}
+  <GoogleKeyModal hasKey={hasGoogleKey} on:close={() => googleKeyOpen = false}
+    on:saved={(e) => { hasGoogleKey = e.detail.hasKey; googleKeyOpen = false; }} />
+{/if}
 
 {#if versionsOpen}
   <LyricsVersionsModal

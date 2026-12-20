@@ -3676,7 +3676,7 @@ async def transcribe_stream(session_id: str, language: str = "en", use_cleaned: 
                     log_step("WHISPERX", "Running transcription...")
                     transcribe_result = model.transcribe(audio, batch_size=4, language=language if language else None)
                 segments = transcribe_result.get("segments", [])
-                lines = [s["text"].strip() for s in segments if s.get("text", "").strip()]
+                from services.lyric_lines import assign_words, segment_lines
                 all_words = []
                 all_chars = []
                 # Word timing with each language's alignment model
@@ -3687,6 +3687,7 @@ async def transcribe_stream(session_id: str, language: str = "en", use_cleaned: 
                     try:
                         align_model, align_metadata = whisperx.load_align_model(language_code=code, device=device)
                         aligned = whisperx.align(code_segments, align_model, align_metadata, audio, device, return_char_alignments=True)
+                        assign_words(code_segments, aligned.get("word_segments", []))
                         for w in aligned.get("word_segments", []):
                             all_words.append({"word": w.get("word","").strip(), "start": round(w.get("start",0),4), "end": round(w.get("end",0),4), "score": round(w.get("score",0),4)})
                         for seg in aligned.get("segments", []):
@@ -3697,6 +3698,7 @@ async def transcribe_stream(session_id: str, language: str = "en", use_cleaned: 
                         log_step("WHISPERX", f"Alignment ({code}) failed (non-fatal): {align_err}")
                 all_words.sort(key=lambda w: w["start"])
                 all_chars.sort(key=lambda c: c["start"])
+                lines = segment_lines(segments)   # at the singer's pauses: Whisper's own passages are up to 30 s long
                 transcribed_text = "\n".join(lines)
                 session["whisper_words"] = all_words
                 session["whisper_chars"] = all_chars
@@ -4258,6 +4260,59 @@ async def lyrics_search(session_id: str, artist: str = "", title: str = ""):
     best = found["best"]
     return {"found": best is not None, **(best or {}), "candidates": found["candidates"],
             "song_duration": round(duration, 1) if duration else None}
+
+
+GOOGLE_KEY_FILE = os.path.join(_DATA_DIR, "google_api_key")
+
+
+@app.get("/api/google-key")
+def google_key_status():
+    """Whether a Google API key is stored (never the key itself)."""
+    from services.google_lyrics import read_key
+    return {"has_key": read_key(GOOGLE_KEY_FILE) is not None}
+
+
+@app.put("/api/google-key")
+async def google_key_save(request: Request):
+    from services.google_lyrics import GoogleLyricsError, save_key
+    key = (await request.json()).get("key")
+    try:
+        save_key(GOOGLE_KEY_FILE, key if isinstance(key, str) else "")
+    except GoogleLyricsError as e:
+        raise ServiceError("Key not saved", str(e))
+    return {"has_key": True}
+
+
+@app.delete("/api/google-key")
+def google_key_delete():
+    from services.google_lyrics import delete_key
+    delete_key(GOOGLE_KEY_FILE)
+    return {"has_key": False}
+
+
+@app.post("/api/google-lyrics/{session_id}")
+def google_lyrics(session_id: str, use_cleaned: bool = False):
+    """Step 2's Google tab: send the vocals (use_cleaned: the cleaned ones) to Google's speech model."""
+    from services.google_lyrics import GoogleLyricsError, read_key, transcribe
+    session = sessions.get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    key = read_key(GOOGLE_KEY_FILE)
+    if not key:
+        raise ServiceError("No Google key", "Enter your Google API key first.")
+    cleaned = [session.get("edited_vocal"), (session.get("result") or {}).get("cleaned_vocal_path")]
+    candidates = [*(cleaned if use_cleaned else []), session.get("vocal_audio")]
+    audio_path = next((p for p in candidates if p and os.path.exists(p)), None)
+    if not audio_path:
+        raise ServiceError("No vocals", "Extract or upload the vocals in Step 1 first.")
+    log_step("GOOGLE", f"Sending {os.path.basename(audio_path)} to Google for transcription...")
+    try:
+        found = transcribe(audio_path, key, _ffmpeg_path())
+    except GoogleLyricsError as e:
+        log_step("GOOGLE", f"Failed: {e}")
+        raise ServiceError("Google transcription failed", str(e))
+    log_step("GOOGLE", f"Done: {found['lines']} lines, {found['words']} words")
+    return found
 
 
 @app.post("/api/hyphenate")

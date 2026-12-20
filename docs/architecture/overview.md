@@ -41,6 +41,8 @@ See [ADR 0001](../decisions/0001-keep-python-sidecar.md) for why the backend sta
 | `services/forced_alignment.py` | Forced alignment of the lyrics (Tune Studio aligner, uroman) |
 | `services/syllable_alignment.py` | Chooses the alignment engine, with fallbacks |
 | `services/lyrics_search.py` | Lyrics from LRCLIB |
+| `services/google_lyrics.py` | Lyrics from Google's speech model (Gemini Transcribe) with the user's own API key (dev version only) |
+| `services/lyric_lines.py` | Song lines from a transcription's timed words |
 | `services/melisma.py` | Splits long syllables into `~` notes where the pitch moves |
 | `services/youtube.py` | YouTube links: video details and audio download through yt-dlp |
 | `services/download_tools.py` | Downloads and updates yt-dlp and QuickJS on first use |

@@ -24,6 +24,8 @@
   /** YouTube: the video's subtitle tracks ([{ lang, auto, language, label }]) and the one in the song's language */
   export let subtitleTracks = [];
   export let bestTrack = null;
+  /** Google: whether the user has saved an API key */
+  export let hasGoogleKey = false;
   let chosenTrack = '';
   // Preselect the track in the song's language once the tracks are known.
   $: if (chosenTrack === '' && bestTrack && subtitleTracks.length) {
@@ -196,6 +198,22 @@
           📺 {text.trim() ? 'Load again' : 'Load subtitles'}
         </button>
       </div>
+    {:else if tab === 'google'}
+      <div class="tool-row">
+        <span class="tool-info">
+          {#if busy.google}<span class="spinner" aria-hidden="true"></span> Google is listening to the vocals…
+          {:else if info?.message}{info.message}
+          {:else}Google writes down what it hears, also in accents Whisper doesn't know. Sends the vocals to Google.{/if}
+        </span>
+        {#if hasGoogleKey}
+          <button class="link-btn key-btn" on:click={() => dispatch('googlekey')} disabled={disabled || busy.google}>Google key…</button>
+          <button class="btn btn-transcribe small" on:click={() => dispatch('google')} disabled={disabled || busy.google}>
+            🎙️ {text.trim() ? 'Ask Google again' : 'Ask Google'}
+          </button>
+        {:else}
+          <button class="btn btn-transcribe small" on:click={() => dispatch('googlekey')} {disabled}>🔑 Set up…</button>
+        {/if}
+      </div>
     {:else}
       <div class="tool-row">
         <span class="tool-info">
@@ -257,6 +275,7 @@
     align-self: flex-start; background: none; border: none; color: #4fc3f7; cursor: pointer;
     padding: 0; font-size: 0.82rem; text-decoration: underline;
   }
+  .key-btn { align-self: center; white-space: nowrap; }
   .panel-generate { width: 100%; }
   .generate-hint { color: #888; font-size: 0.78rem; margin: 0; }
 

@@ -47,6 +47,9 @@ frontendTest/*.mp3
 *.tmp
 *.temp
 
+# The user's Google API key (services/google_lyrics.py)
+backend/google_api_key*
+
 # Session data
 backend/sessions/
 

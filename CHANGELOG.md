@@ -4,6 +4,10 @@ All notable changes to Ultrastar Creator Tool. Newest first.
 
 ## Unreleased
 
+### 🔧 Improved
+- **Lyrics from the vocals come in song lines**: Whisper's text had very long lines (up to 47 words). A new line now
+  starts where the singer pauses, and lines of more than 10 words are split
+
 ### 🐛 Fixed
 - **MIDI, metronome and scrubbing after sleep, third round**: in 5.0.4 they could still stay silent after the Mac
   slept, until the song was opened again. A new sound engine kept playing into the sound output from before the sleep

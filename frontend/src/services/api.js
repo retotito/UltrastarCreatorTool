@@ -301,6 +301,24 @@ export async function saveLyricsSources(sessionId, payload) {
   return request('PUT', `/lyrics-sources/${sessionId}`, payload, false, true);
 }
 
+/** Google's speech recognition (the user's own API key, kept by the backend and never sent back). */
+export async function getGoogleKeyStatus() {
+  return request('GET', '/google-key', null, false, true);
+}
+
+export async function saveGoogleKey(key) {
+  return request('PUT', '/google-key', { key }, false, true);
+}
+
+export async function deleteGoogleKey() {
+  return request('DELETE', '/google-key', null, false, true);
+}
+
+/** Sends the vocals to Google: { text, lines, words, model } */
+export async function getGoogleLyrics(sessionId, useCleaned = false) {
+  return request('POST', `/google-lyrics/${sessionId}?use_cleaned=${useCleaned}`);
+}
+
 export async function searchLyricsOnline(sessionId, artist, title) {
   const params = new URLSearchParams({ artist, title });
   return request('GET', `/lyrics-search/${sessionId || 'none'}?${params}`);

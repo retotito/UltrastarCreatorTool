@@ -2,7 +2,8 @@
 tabs, so the two sides can be compared and edited independently.
 
 Sources: "lrclib" (lyrics found online), "youtube" (the video's subtitles, songs imported from YouTube),
-"vocals" (Whisper on the vocals), "cleaned" (Whisper on the cleaned vocals). Each has `text`, and optionally `marks` (colour highlights), `dividers` (line numbers
+"vocals" (Whisper on the vocals), "cleaned" (Whisper on the cleaned vocals), "google" (Google's speech model, with the
+user's own key). Each has `text`, and optionally `marks` (colour highlights), `dividers` (line numbers
 with a divider) and `info` (what produced the text, for the tab's status line).
 
 Stored as {"sides": {"left": {source: …}, "right": {…}}, "tabs": {"left": source, "right": source}}. Sessions
@@ -11,7 +12,7 @@ from before had one text per source for both sides ("sources"): `sides_of` gives
 
 from typing import Any, Dict
 
-SOURCES = ("lrclib", "youtube", "vocals", "cleaned")
+SOURCES = ("lrclib", "youtube", "vocals", "cleaned", "google")
 SIDES = ("left", "right")
 MAX_TEXT = 200_000
 MAX_MARKS = 2_000

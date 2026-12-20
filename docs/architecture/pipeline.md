@@ -56,6 +56,16 @@ splitting (scripts without written vowels). English adds sung-syllable rules on 
 an empty or unclear line takes the previous line's language). English/Italian duet: "co-se", "pre-se", "co-sì"
 on the Italian lines, which English rules left whole ("cose": silent final "e").
 
+**Lines** (`services/lyric_lines.py`): Whisper's passages are up to 30 s long, so the text is split into song lines at
+the pauses between the timed words (0.7 s; 0.25 s after punctuation), and lines over 10 words once more.
+
+**Google** (`services/google_lyrics.py`, only in the dev version because of Google's terms) transcribes languages and accents Whisper doesn't know, e.g. Jamaican
+Patois, with Gemini Transcribe and the user's own API key. It is the only transcription that sends audio away: the
+vocals as a small mono MP3, only on a click. No language is named in the request, so that Patois isn't written as
+standard English. Google's word times only make the line breaks (same rule as above); the notes' timing comes
+from the forced alignment as for any other text. The key is in `google_api_key` in the app's data folder (file
+rights: the user only) and is never sent back to the window or logged.
+
 ### 3. BPM detection
 `services/bpm_detection.py`: essentia when installed, otherwise librosa; octave correction; beat phase from the
 original mix. After alignment, `refine_bpm` adjusts the BPM to fit the syllable onsets.
