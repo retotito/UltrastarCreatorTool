@@ -19,6 +19,9 @@ All notable changes to Ultrastar Creator Tool. Newest first.
   starts where the singer pauses, and lines of more than 10 words are split
 
 ### 🐛 Fixed
+- **Y selects only the note**: a flag that was selected stayed selected too, so Delete and ←/→ went to the flag
+- **Grid lines beside the notes after a BPM or GAP change**: the lines could stand up to half a beat next to the notes
+  until the song was opened again. The notes themselves were right
 - **MIDI, metronome and scrubbing after sleep, third round**: in 5.0.4 they could still stay silent after the Mac
   slept, until the song was opened again. A new sound engine kept playing into the sound output from before the sleep
   as long as any old one was still open. After a wake all sound engines are now closed first, and new ones are made

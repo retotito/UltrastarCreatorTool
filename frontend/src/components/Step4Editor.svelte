@@ -16,7 +16,7 @@
   import { chartProblems, describeProblems, PROBLEM_TEXT, problemTextOf } from '../lib/chartChecks.js';
   import * as duet from '../lib/duet.js';
   import { songLines, lineAt, fitLine, lyricsAt } from '../lib/lineView.js';
-  import { regridNotes, requantize, syncTimings } from '../lib/regrid.js';
+  import { downbeatBeat as downbeatBeatAt, regridNotes, requantize, syncTimings } from '../lib/regrid.js';
   import { medianPitch, groupPitchFrames, mergePlaceholderNotes, trimPlaceholdersAgainstNotes, buildPitchSplitGroups, splitPlaceholderNotesByPitchRuns } from '../lib/pitchUtils.js';
   import { createAutoBackup, getStoredIntervalMin, getStoredAutoEnabled } from '../lib/autoBackup.js';
   import BackupModal from './BackupModal.svelte';
@@ -352,7 +352,7 @@
     //    If metronomeDownbeat1Beat is set, step 6 handles it instead.
     if (Number.isFinite(downbeatOffsetMs) && downbeatOffsetMs > 0 && metronomeDownbeat1Beat === null) {
       const oldAnchorBeat = metronomeManualDownbeatAnchorBeat ?? null;
-      metronomeManualDownbeatAnchorBeat = (downbeatOffsetMs - gapMs) * bpm / 15000;
+      metronomeManualDownbeatAnchorBeat = downbeatBeatAt(downbeatOffsetMs, { bpm, gapMs });
       // console.log(`[resync] downbeat: offsetMs=${downbeatOffsetMs} gapMs=${gapMs} bpm=${bpm} → anchorBeat=${metronomeManualDownbeatAnchorBeat?.toFixed(3)} (was ${oldAnchorBeat?.toFixed(3) ?? 'null'})`);
     }
     // 6. Metronome anchor beat — preserve audio position: compute timeMs from old state, recalc beat with new state.
@@ -362,7 +362,7 @@
       const oldGapForMetro = previousTimingRef.gapMs ?? gapMs;
       const anchorTimeMs = oldGapForMetro + metronomeDownbeat1Beat * 15000 / oldBpmForMetro;
       const oldMetroBeat = metronomeDownbeat1Beat;
-      metronomeDownbeat1Beat = (anchorTimeMs - gapMs) * bpm / 15000;
+      metronomeDownbeat1Beat = downbeatBeatAt(anchorTimeMs, { bpm, gapMs });
       // console.log(`[resync] metroAnchor: ${oldMetroBeat?.toFixed(3)} (${anchorTimeMs.toFixed(1)}ms) → ${metronomeDownbeat1Beat?.toFixed(3)}`);
       recalcMetronomeFromControls('bpm-change');
     }
@@ -2702,12 +2702,8 @@
     // Finest grid step: 1 US beat if zoomed in enough, else beatsPerSubUnit
     const gridStep = zoom >= 4 ? 1 : beatsPerSubUnit;
 
-    // Find the downbeat gridline beat — use fractional offset for sub-beat precision
-    let downbeatBeat = getMetronomeDownbeatAnchorBeat();
-    if (metronomeManualDownbeatAnchorBeat === null && downbeatFromHeader) {
-      const exactBeat = (downbeatOffsetMs - gapMs) * bpm / 15000;
-      downbeatBeat = exactBeat;
-    }
+    // The downbeat all lines are drawn from: a whole beat, as the notes (only while its handle is dragged in between)
+    const downbeatBeat = getMetronomeDownbeatAnchorBeat();
 
     const nearMultiple = (value, step) => {
       const ratio = value / step;
@@ -6895,6 +6891,9 @@
       }
     }
     if (found) {
+      // Only the note, as with a click: a flag or cleanup section that stayed selected took Delete and ←/→
+      selectedFlag = null;
+      selectedCleanupSegment = null;
       selectedNote = found.id;
       selectedNotes = new Set([found.id]);
       draw();

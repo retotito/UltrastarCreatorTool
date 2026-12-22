@@ -15,6 +15,12 @@ export function beatOfMs(ms, grid) {
   return (ms - grid.gapMs) * grid.bpm / 15000;
 }
 
+/** The beat of the downbeat marker (beat 1 of a measure) at `ms`. A whole beat: the grid lines are drawn from it and the
+ * notes are on whole beats, so anything else shows the lines beside the notes. At most half a beat from `ms`. */
+export function downbeatBeat(ms, grid) {
+  return Math.round(beatOfMs(ms, grid));
+}
+
 /** rawTimings matching the notes as they are now on `grid` (a copy). A timing without a note keeps its values. */
 export function syncTimings(rawTimings, notes, grid) {
   if (!rawTimings?.length) return rawTimings || [];

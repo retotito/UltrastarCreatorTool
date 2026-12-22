@@ -1,6 +1,6 @@
 # BPM / GAP Change — Recalculation Rules
 
-> **Status:** Current · **Last updated:** 2026-11-25
+> **Status:** Current · **Last updated:** 2026-12-20
 
 ---
 
@@ -88,14 +88,18 @@ We scale beats directly — no conversion to ms and back.
 - On BPM or GAP change:
   ```
   anchorTimeMs = oldGapMs + oldBeat × 15000 / oldBpm
-  newBeat = (anchorTimeMs - newGapMs) × newBpm / 15000
+  newBeat = round((anchorTimeMs - newGapMs) × newBpm / 15000)
   ```
   When only BPM changes this simplifies to `oldBeat × newBpm / oldBpm`.  
   When only GAP changes it recalculates from the audio position (preserving alignment with the song).
 
+**Rounded to a whole beat** (`downbeatBeat` in `regrid.js`; also the downbeat offset below): the grid lines are drawn
+from this beat and notes are on whole beats. Unrounded, the lines stood up to half a beat beside the notes after a BPM
+or GAP change.
+
 ### Downbeat offset (`#DOWNBEATOFFSET`)
 - Source of truth: `downbeatOffsetMs` (ms — audio position set by diamond drag)
-- On BPM change: recalc beat from ms: `(downbeatOffsetMs - gapMs) × newBpm / 15000`
+- On BPM change: recalc beat from ms: `round((downbeatOffsetMs - gapMs) × newBpm / 15000)`
 - **Only applies when the anchor was set via diamond drag** (`metronomeDownbeat1Beat === null`).
   When set via pick/tapper tool, `metronomeDownbeat1Beat` is the source of truth and step 6 handles it.
 

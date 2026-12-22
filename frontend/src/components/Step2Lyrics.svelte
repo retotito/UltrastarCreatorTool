@@ -511,6 +511,14 @@
     for (const [other, player] of Object.entries(players)) if (other !== kind) player?.pause();
   }
 
+  /** A player clicked with the mouse keeps the keyboard: the browser's controls take every key, so ⌥F and ⌥V wouldn't
+   * arrive. Once the player did something (play, pause, a jump, the volume) the focus goes back to the page; the player
+   * plays on. Its clicks don't reach the page, so this is the moment to do it. */
+  function releaseFocus(e) {
+    const player = e.currentTarget;
+    setTimeout(() => { if (document.activeElement === player) player.blur(); });
+  }
+
   function handleShortcut(e) {
     const action = lyricsShortcut(e);
     if (!action) return;
@@ -715,13 +723,13 @@
   {#if mixUrl || vocalsUrl || cleanedUrl}
     <div class="players">
       {#if mixUrl}
-        <div class="player-row"><span class="player-label">🎵 Full mix <kbd>{altKey}F</kbd></span><audio bind:this={players.mix} on:play={() => pauseOthers('mix')} controls preload="none" src={mixUrl}></audio></div>
+        <div class="player-row"><span class="player-label">🎵 Full mix <kbd>{altKey}F</kbd></span><audio bind:this={players.mix} on:play={(e) => { pauseOthers('mix'); releaseFocus(e); }} on:pause={releaseFocus} on:seeked={releaseFocus} on:volumechange={releaseFocus} controls preload="none" src={mixUrl}></audio></div>
       {/if}
       {#if vocalsUrl}
-        <div class="player-row"><span class="player-label">🎤 Vocals <kbd>{altKey}V</kbd></span><audio bind:this={players.vocals} on:play={() => pauseOthers('vocals')} controls preload="none" src={vocalsUrl}></audio></div>
+        <div class="player-row"><span class="player-label">🎤 Vocals <kbd>{altKey}V</kbd></span><audio bind:this={players.vocals} on:play={(e) => { pauseOthers('vocals'); releaseFocus(e); }} on:pause={releaseFocus} on:seeked={releaseFocus} on:volumechange={releaseFocus} controls preload="none" src={vocalsUrl}></audio></div>
       {/if}
       {#if cleanedUrl}
-        <div class="player-row"><span class="player-label">✨ Cleaned vocals <kbd>{cleanedKey}</kbd></span><audio bind:this={players.cleaned} on:play={() => pauseOthers('cleaned')} controls preload="none" src={cleanedUrl}></audio></div>
+        <div class="player-row"><span class="player-label">✨ Cleaned vocals <kbd>{cleanedKey}</kbd></span><audio bind:this={players.cleaned} on:play={(e) => { pauseOthers('cleaned'); releaseFocus(e); }} on:pause={releaseFocus} on:seeked={releaseFocus} on:volumechange={releaseFocus} controls preload="none" src={cleanedUrl}></audio></div>
       {/if}
     </div>
   {/if}

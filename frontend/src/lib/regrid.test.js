@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { msOfBeat, beatOfMs, syncTimings, regridNotes, requantize } from './regrid.js';
+import { downbeatBeat, msOfBeat, beatOfMs, syncTimings, regridNotes, requantize } from './regrid.js';
 
 const note = (id, startBeat, duration, syllable = 'la', extra = {}) => ({ id, startBeat, duration, pitch: 60, syllable, ...extra });
 const brk = (id, startBeat, endBeat = null) => ({ id, type: 'break', startBeat, endBeat });
@@ -117,4 +117,13 @@ test('without timings the notes move by their moments (regridNotes)', () => {
   assert.deepEqual(startsMs(moved, to), startsMs(notes, from));
   const faster = regridNotes(notes, from, { bpm: 800, gapMs: 15000 });
   assert.deepEqual(onlyNotes(faster).map(n => n.duration), [8, 4, 10, 6, 14]);
+});
+
+test('the downbeat marker stays on a whole beat after a BPM or GAP change, where it was in the song', () => {
+  // Marker at 5 ms, from 482 to 610 BPM: -1419.43 drew every grid line beside the notes
+  for (const grid of [{ bpm: 482, gapMs: 34860 }, { bpm: 610, gapMs: 34860 }, { bpm: 610, gapMs: 34909 }]) {
+    const beat = downbeatBeat(5, grid);
+    assert.ok(Number.isInteger(beat));
+    assert.ok(Math.abs(msOfBeat(beat, grid) - 5) <= 7500 / grid.bpm);
+  }
 });
