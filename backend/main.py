@@ -409,6 +409,42 @@ async def client_log(request: Request):
     return {"ok": True}
 
 
+NOTE_LEARNING_DIR = os.path.join(_DATA_DIR, "training_data", "note_learning")   # never in git (.gitignore)
+_note_learning_frames_busy: set = set()
+
+
+@app.post("/api/note-learning/{session_id}")
+async def note_learning_events(session_id: str, request: Request):
+    """The editor's recorded note corrections (dev version only, docs/plans/note-learning.md): appended to the song's
+    examples. The first time for a song, its details and the curve of its vocals are kept too (in the background)."""
+    import threading
+    from services.note_learning import InvalidEvents, append_events, ensure_frames, write_song_info
+    _require_this_app(request)
+    session = sessions.get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    body = await request.json()
+    try:
+        count = append_events(NOTE_LEARNING_DIR, session_id, body.get("events"))
+        write_song_info(NOTE_LEARNING_DIR, session_id, session)
+    except InvalidEvents as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if session_id not in _note_learning_frames_busy:
+        _note_learning_frames_busy.add(session_id)
+
+        def frames():
+            from services.pitch_detection import detect_pitches_fcpe
+            try:
+                if ensure_frames(NOTE_LEARNING_DIR, session_id, session.get("vocal_audio"), detect_pitches_fcpe):
+                    log_step("NOTE_LEARNING", f"Session {session_id}: vocals curve saved")
+            except Exception as e:   # the examples are kept anyway; the curve is tried again next time
+                log_step("NOTE_LEARNING", f"Session {session_id}: vocals curve failed: {type(e).__name__}: {e}")
+            finally:
+                _note_learning_frames_busy.discard(session_id)
+        threading.Thread(target=frames, daemon=True).start()
+    return {"ok": True, "saved": count}
+
+
 @app.get("/api/health")
 async def health_check():
     """Health check endpoint."""

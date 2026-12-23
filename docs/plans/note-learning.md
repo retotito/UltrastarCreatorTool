@@ -49,6 +49,10 @@ Each step is checked before the next one starts.
    backend endpoint; the backend adds the window and appends the example to the song's file in
    `backend/training_data/note_learning/`. Logic in `backend/services/`, with unit tests. Check: editing one song
    gives one example per changed note, the editor is not slower, nothing outside that folder is written.
+   Built 2026-12-23 (`services/note_learning.py`, `POST /api/note-learning/{session_id}`, `lib/noteLearning.js`):
+   per song `events.jsonl` (start, change, add, remove, listen), `song.json` and `frames.npz` (pitch and loudness
+   every 10 ms). Changes made by tools (Fix, regenerating a part) are recorded as `edit` too, like hand changes;
+   undo and redo are marked. BPM and GAP changes are not recorded as note changes.
 2. **Training.** `backend/training/train_notes.py` trains three small models (pitch change, start offset, end offset)
    on all examples, gradient-boosted trees or similar, minutes on a laptop CPU, saved as ONNX in the same folder.
    It keeps whole songs out of training to test on. Check: on those songs, the model's notes are closer to the

@@ -18,6 +18,7 @@
   import { songLines, lineAt, fitLine, lyricsAt } from '../lib/lineView.js';
   import { downbeatBeat as downbeatBeatAt, regridNotes, requantize, syncTimings } from '../lib/regrid.js';
   import { medianPitch, groupPitchFrames, mergePlaceholderNotes, trimPlaceholdersAgainstNotes, buildPitchSplitGroups, splitPlaceholderNotesByPitchRuns } from '../lib/pitchUtils.js';
+  import { createNoteRecorder } from '../lib/noteLearning.js';
   import { createAutoBackup, getStoredIntervalMin, getStoredAutoEnabled } from '../lib/autoBackup.js';
   import BackupModal from './BackupModal.svelte';
 
@@ -1906,8 +1907,29 @@
     draw();
   }
 
+  // ── Note learning (dev version only, docs/plans/note-learning.md): every note correction is recorded ──
+  const NOTE_LEARNING = import.meta.env.DEV;
+  let noteRecorder = null;
+
+  function startNoteRecorder(id) {
+    noteRecorder?.stop();
+    noteRecorder = null;
+    if (!NOTE_LEARNING || !id) return;
+    noteRecorder = createNoteRecorder({
+      getNotes: () => notes,
+      getGrid: () => ({ bpm, gapMs }),
+      getState: () => ({ rate: playbackRate, track: audioSource }),
+      send: events => fetch(`${API_BASE}/note-learning/${id}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+        body: JSON.stringify({ events }),
+      }).then(res => { if (!res.ok) throw new Error(`note learning: ${res.status}`); }),
+    });
+    noteRecorder.start();
+  }
+
   // Track unsaved changes on note edits
   function markUnsaved() {
+    noteRecorder?.changed('edit');
     // In a duet, a note made by a tool that doesn't know about singers goes to the active singer; a new break is
     // shared, unless it falls inside the other singer's note (then it is the active singer's own)
     if (duet.isDuetChart(notes)) {
@@ -1999,6 +2021,7 @@
     selectedNote = (prevSelectedNote !== null && restoredIds.has(prevSelectedNote))
       ? prevSelectedNote
       : (selectedNotes.size === 1 ? [...selectedNotes][0] : null);
+    noteRecorder?.changed('undo');
     markUnsaved();   // an undo is a change too: it was never saved (redo was)
     draw();
     console.log(`[Undo] Restored (${undoStack.length} left, ${redoStack.length} redo)`);
@@ -2016,6 +2039,7 @@
     selectedNote = (prevSelectedNote !== null && restoredIds.has(prevSelectedNote))
       ? prevSelectedNote
       : (selectedNotes.size === 1 ? [...selectedNotes][0] : null);
+    noteRecorder?.changed('redo');
     draw();
     console.log(`[Redo] Restored (${undoStack.length} undo, ${redoStack.length} left)`);
   }
@@ -2044,6 +2068,7 @@
   const QUICK_SAVE_MS = 2000;
   let quickSaveTimer = null;
   let unregisterPendingSave = null;
+  let unregisterNoteRecorder = null;
   $: if (hasUnsavedChanges && !quickSaveTimer) {
     quickSaveTimer = setTimeout(() => {
       quickSaveTimer = null;   // runs this block again: a change still unsaved (a save was running) gets a new timer
@@ -2353,6 +2378,7 @@
   }
 
   function handleBpmGapChange(bpmActuallyChanged = false, previousTimingRef = null) {
+    noteRecorder?.settle();   // the notes move onto the new grid: that's no correction
     showToast(`BPM ${bpmActuallyChanged ? 'changed to ' + bpm : 'grid updated'} — recalculating…`, 1200);
     bpmChanged = (bpm !== initialBpm || gapMs !== initialGap);
     // Recalculate playback cursor position with new BPM/GAP
@@ -2378,6 +2404,7 @@
     // When rawTimings is empty, requantizeFromMs returns early without calling draw().
     // Call draw() here to ensure the canvas reflects the updated note/break positions.
     if (!rawTimings || rawTimings.length === 0) draw();
+    noteRecorder?.rebaseline();
   }
 
   // ──── Beat Marker / BPM Calibration ────────────────────────────────
@@ -4508,7 +4535,9 @@
       const gridAfter = Math.round(offsetMs + (beatsBefore + 1) * beatDur);
       // console.log(`[DownbeatHandle] Committed anchor=${metronomeManualDownbeatAnchorBeat?.toFixed(3)} offsetMs=${offsetMs.toFixed(1)}`);
       // console.log(`[DownbeatHandle] GAP snap: gapMs=${oldGapMs} | grid[${beatsBefore}]=${gridBefore}ms  GAP  grid[${beatsBefore+1}]=${gridAfter}ms | beatDur=${beatDur.toFixed(1)}ms → snapped to ${snappedGapMs}ms (shift=${snappedGapMs - oldGapMs}ms)`);
+      noteRecorder?.settle();
       gapMs = snappedGapMs;
+      noteRecorder?.rebaseline();   // the notes keep their beats, so they moved with the GAP: no correction
 
       // Step 4: recalc flag beats from timeMs with new gapMs
       if (flags.length) {
@@ -6480,8 +6509,10 @@
     }
     if (!(await applySongHeaders(song))) return;
     extraHeaders = parsedHeaders;
+    noteRecorder?.settle();
     pushUndo();
     notes = newNotes;
+    noteRecorder?.rebaseline();   // every note is new (new ids): not recorded as corrections
     computeTotalBeats();
     markUnsaved();
     draw();
@@ -6662,6 +6693,7 @@
       quickTraceEndSec = null;
       audioEl.pause();
       currentTimeSec = audioEl.currentTime;
+      noteRecorder?.playStopped(currentTimeSec);
       isPlaying = false;
       cancelAnimationFrame(animFrame);
       stopAllMidiNotes();
@@ -6699,6 +6731,7 @@
         return;
       });
       isPlaying = true;
+      noteRecorder?.playStarted(currentTimeSec);
       // Leave existing vocal trace frames in place — new frames overwrite old
       // ones beat-by-beat as the playhead advances, same as mic (green) lines.
       if (vocalTraceEnabled) {
@@ -6781,6 +6814,7 @@
     quickTraceActive = false;
     quickTraceEndSec = null;
     if (audioEl) {
+      noteRecorder?.playStopped(audioEl.currentTime);
       audioEl.pause();
       audioEl.currentTime = 0;
     }
@@ -6800,6 +6834,10 @@
     }
     const maxTime = audioEl.duration || audioDuration || 300;
     const t = Math.max(0, Math.min(maxTime, timeSec));
+    if (isPlaying && noteRecorder) {   // a jump while playing: two played ranges
+      noteRecorder.playStopped(audioEl.currentTime);
+      noteRecorder.playStarted(t);
+    }
     console.log(`[Seek] seekToTime ${t.toFixed(2)}s`);
 
     // WKWebView (Tauri) doesn't always re-request the audio range when currentTime
@@ -9625,6 +9663,7 @@
   // ──── Grain Scrub ────────────────────────────
   function startScrubGrain(timeSec) {
     if (!scrubAudioBuffer) return;
+    noteRecorder?.scrubbed(timeSec);
 
     // Stop previous grain
     stopScrubGrain();
@@ -9925,6 +9964,7 @@
 
       // Restore save state
       editCount = data.edit_count || 0;
+      startNoteRecorder($sessionId);   // the loaded notes are the reference
       lastSaveTime = data.last_saved ? new Date(data.last_saved * 1000) : null;
       cleanedAudioAvailable = !!data.cleaned_audio_available;
       hasUnsavedChanges = false;
@@ -10139,6 +10179,7 @@
     }
     autosaveInterval = setInterval(() => { if (hasUnsavedChanges) handleSave(); }, 10000);
     unregisterPendingSave = registerPendingSave(flushSave);   // closing the window waits for the last change
+    unregisterNoteRecorder = registerPendingSave(() => noteRecorder?.stop());
     lastAudioHeartbeat = Date.now();
     audioHeartbeat = setInterval(checkAudioWake, 1000);
     window.addEventListener('pointerdown', resumeSuspendedAudio, true);
@@ -10172,6 +10213,9 @@
     // The timers would save this editor's notes into whatever song is open next
     clearTimeout(quickSaveTimer);
     unregisterPendingSave?.();
+    unregisterNoteRecorder?.();
+    noteRecorder?.stop();
+    noteRecorder = null;
     clearInterval(audioHeartbeat);
     window.removeEventListener('pointerdown', resumeSuspendedAudio, true);
     window.removeEventListener('keydown', resumeSuspendedAudio, true);
@@ -11372,6 +11416,7 @@
     }}
     on:error={() => { editedAudioLoading = false; }}
     on:ended={() => {
+      noteRecorder?.playStopped(audioEl?.currentTime ?? currentTimeSec);
       isPlaying = false;
       cancelAnimationFrame(animFrame);
       stopAllMidiNotes();
