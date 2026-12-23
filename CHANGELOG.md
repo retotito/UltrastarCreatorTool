@@ -2,7 +2,7 @@
 
 All notable changes to Ultrastar Creator Tool. Newest first.
 
-## Unreleased
+## 5.0.5 (2026-12-23)
 
 ### ✨ New
 - **Keys for the sound in the editor**: 6 plays the vocals, 7 the edited vocals, 8 the full mix, and B switches
