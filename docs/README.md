@@ -49,6 +49,7 @@ Developer documentation for Ultrastar Creator Tool. For what the app does and ho
 - [Forced alignment of user lyrics](plans/forced-alignment.md)
 - [Duets](plans/duets.md): two singers, assigned by hand in the editor
 - [Future stack](plans/future-stack.md): a desktop app that improves its own models (vision, draft)
+- [Note learning](plans/note-learning.md): a model that learns the maintainer's note corrections (draft)
 - [Backlog](plans/backlog.md): open ideas and tasks not planned yet
 
 ## Conventions
