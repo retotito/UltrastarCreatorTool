@@ -118,6 +118,42 @@ Group consecutive frames by draw-time isHit:
 - `micNoteHits` data structure
 - Grouping logic for consecutive frames
 
+### Sung fill (2026-12-23)
+
+As UltrastarDJ (`Core/Game/PlayerScorer`, its docs "Sung fill") and UltraStar Deluxe, in `lib/micTrail.js`
+(`createSungBeats`, tested); it replaces the per-frame drawing above. Each frame's pitch (median of the last 3, each moved
+an octave toward the note) is scored at its sung position (`sungTime`): the whole beat is right or wrong, decided then.
+**Difficulty** as the games: Easy ±2, Medium ±1, Hard exact, octave-invariant, nearest semitone (`DIFFICULTIES`; the
+old ±3/±2/±1 setting is read once as easy/medium/hard). A right beat banks one forgiven miss (joker); a pause clears it.
+Rap and freestyle notes: any sound is right. Drawing: beats of the same kind join, gaps of up to 2 beats bridged (frames
+skip beats at high BPM); right beats fill the note, wrong ones are drawn at the row of the first wrong beat (no vibrato
+jitter); the beat being sung ends at the sung position, so the fill grows smoothly. Singing a part again replaces it.
+While singing (mic on, playing) the playhead is drawn at the sung position (`sungTime`, the mic delay earlier), so
+the fill grows at the line. Only the drawn line moves; playback, page scrolling and scoring keep the real position.
+It is then slightly behind what you hear, by the mic's own part of the delay (10–40 ms); the calibration measures
+only the total. The pink vocal trace has
+its own choice (`vocalDifficulty`, default Medium = the ±1 it always had), shown next to its button, octave-invariant
+and decided when drawing, so a change recolours it at once.
+
+### Mic delay (calibration)
+
+A pitch heard now was sung a moment ago: speaker, air, mic, the system's input buffers and the pitch window (≈ 10 ms)
+add up, on Windows often 100–300 ms, with Bluetooth more. `sampleMicPitch` therefore compares it with the song at
+`sungTime(playhead, micDelayMs, playbackRate)` (`lib/micCalibration.js`): earlier by the delay, scaled by the speed. The
+voice is not delayed or played back (the editor never plays the mic); the green blocks lag the playhead by the delay,
+as expected. As in UltrastarDJ (`LatencyTest`):
+
+- **Calibrate** (⏱ button next to Mic, `MicCalibrationModal.svelte`): an A4 tone on the mic's AudioContext, 5 times;
+  the editor's own detection (pitchy, after the high-pass) must hear it twice in a row; median of at least 3 tries
+  heard, flagged when they are more than 80 ms apart. The delay can also be set by hand (0–1000 ms).
+- **Kept per speaker and mic** (`localStorage.micCalibrations`, key `<default output label>|<mic label>`): Bluetooth
+  adds hundreds of ms, so a value is only valid where it was measured.
+- **Not calibrated**: an estimate from `AudioContext.outputLatency + baseLatency` and the track's `latency` (where the
+  browser gives them) + 30 ms, shown with a `?`.
+
+Checked with a 200 ms DelayNode between the tone and the analyser in Chrome: 211 ms measured (the rest is the pitch
+window). Segment recording (recorded voice placed in the song) does not use the delay yet.
+
 ---
 
 ## Resolved Bugs
@@ -128,5 +164,23 @@ Stored beat used `startSample / sampleRate` (FFT window start). Fixed to `(start
 ### ✅ PL/green Y snapping — dots on integer semitone rows
 Stored `pitch = Math.round(midiFloat)` caused staircase. Fixed: `_detectPitchFrames` now also stores `pitchRaw` (float MIDI). Draw loops use `pitchToY(frame.pitchRaw ?? frame.pitch)` for smooth curves.
 
+### ✅ Pink came late where the pitch changes (2026-12-23)
+`sampleVocalTrace` took the median of the last 5 steps (125 ms): a new pitch won only after 3 steps, ≈ 50 ms late
+(2 beats at BPM 600), and each window started at its point (23 ms early). The file is all there, so now each step's raw
+pitch is read with its window centred on it (`vocalTraceRawAt`, cached per step) and the median is of the 2 steps
+before and the 2 after. Checked with legato tone bursts that change pitch exactly at the note starts: the pink starts
+and ends with each note, at 1× and 0.5×.
+
+Then the steps: every 25 ms, a beat at 531 BPM is 28 ms, so the first step inside a note fell up to almost a beat after
+its start (and the last one's block ran past its end). A frame now stands for half a step either side of its point: it
+is recorded where that reaches into a note, and a hit is drawn on each note it overlaps, cut at the note's start and
+end; a miss stays at the pitch heard. Checked on a real song (531 BPM): every note pink from start to end.
+
+Less clear readings: a step needs clarity 0.8 (`micClarityThreshold`); one from 0.4 counts too when a clear reading
+within 4 steps (100 ms) is at most 2 semitones away, octave-invariant (`vocalTraceRawAt`): the start and end of a
+sound and consonants are less clear. On the real song's first 40 s it filled 3 more of 424 steps in notes (419 before):
+nearly every note was clear already; an empty note is usually one where the voice isn't (the first "I" lay 3 beats
+before the sung one).
+
 ### ✅ Pink frames moved when notes were moved
-First-frame snap (`x = beatToX(n.startBeat)`) and noteEndX capping (`cappedW = min(frameW, noteEndX - x)`) both depended on current note position. Fixed: both removed. X is now purely `beatToX(frame.beat)`, width is always `frameW`.
+First-frame snap (`x = beatToX(n.startBeat)`) and noteEndX capping (`cappedW = min(frameW, noteEndX - x)`) both depended on current note position. Fixed: both removed. X is now purely `beatToX(frame.beat)`, width is always `frameW`. (2026-12-23: hits are cut at the note's edges again, see above; a frame keeps its place, only the part outside the note isn't drawn.)

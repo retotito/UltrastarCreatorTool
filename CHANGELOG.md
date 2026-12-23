@@ -13,8 +13,17 @@ All notable changes to Ultrastar Creator Tool. Newest first.
   ⇧⌥V the cleaned vocals, also while you type. Starting one pauses the others
 - **Search in the lyrics**: ⌘F (Ctrl+F) or the 🔍 button searches the text you're in. Enter goes to the next place,
   Shift+Enter to the one before
+- **Calibrate the mic**: the ⏱ button next to Mic measures how late your voice reaches the editor (speakers, mic,
+  Bluetooth). Your sung blocks then line up with the notes instead of coming late. The result is kept for each
+  speaker and mic, and can also be set by hand
 
 ### 🔧 Improved
+- **Singing along works like UltraStar**: Easy now counts ±2 semitones, Medium ±1 and Hard only the exact note, as in
+  UltraStar Deluxe and UltrastarDJ (before ±3, ±2, ±1). Your sung fill grows smoothly beat by beat, wrong parts show in
+  red at the pitch you sang, and pauses stay open. While you sing, the playhead moves with the front of
+  your fill, by the mic delay
+- **Difficulty for the vocal trace**: the pink trace from the vocals has its own Easy / Medium / Hard choice next to its
+  button (before always ±1). Changing it recolours the trace at once
 - **Lyrics from the vocals come in song lines**: Whisper's text had very long lines (up to 47 words). A new line now
   starts where the singer pauses, and lines of more than 10 words are split
 - **Your name as creator**: a new song's Creator field is empty instead of "Ultrastar Creator Tool". The name you type
@@ -22,6 +31,11 @@ All notable changes to Ultrastar Creator Tool. Newest first.
   creator. An imported song that has one keeps it
 
 ### 🐛 Fixed
+- **Mic and Vocal tool areas grow with their buttons**: after singing or a vocal trace, the extra buttons no longer
+  overlap or stick out of their box. Each group now has a light tint (green for the mic, pink for the vocal trace)
+- **The pink vocal trace came late where the pitch changes**: about 50 ms (two beats at 600 BPM), because it waited
+  for the pitch to settle. It now looks a little ahead in the vocals, so it changes where the singer does. It also fills
+  each note from its start to its end (it often began up to a beat late and ran past the end)
 - **Y selects only the note**: a flag that was selected stayed selected too, so Delete and ←/→ went to the flag
 - **Grid lines beside the notes after a BPM or GAP change**: the lines could stand up to half a beat next to the notes
   until the song was opened again. The notes themselves were right

@@ -6,6 +6,10 @@
   import SelectionPanel from './SelectionPanel.svelte';
   import EditorHelpModal from './EditorHelpModal.svelte';
   import FixSpacesModal from './FixSpacesModal.svelte';
+  import MicCalibrationModal from './MicCalibrationModal.svelte';
+  import { calibrationFor, calibrationKey, estimateDelayMs, measureDelays, saveCalibration, sungTime } from '../lib/micCalibration.js';
+  import { DIFFICULTIES, createSungBeats, difficultyFromOldTolerance, matches as micMatches, median as medianOf, midiOf,
+           octaveDistance, toleranceOf, wrapToNote } from '../lib/micTrail.js';
   import { sessionId, generationResult, editorState, errorMessage, lyricsData, currentStep, uploadData, recordingActive, storageManagerOpen, editorHelpOpen, editorFindOpen, editorLayoutOpen, hiddenEditorTools } from '../stores/appStore.js';
   import { waveformPeaksCache } from '../stores/appStore.js';
   import { clientLog, getEditorData, getAudioUrl, saveEditorState, generateCleanedAudio, suggestVibrato, getLiveWordsWindow, updateMetadata } from '../services/api.js';
@@ -267,7 +271,7 @@
 
   // ── Toolbar layout: what the top bar's layout menu hides, unless it is in use ──
   $: hiddenTools = $hiddenEditorTools;
-  $: showMic = !hiddenTools.has('mic') || micEnabled || micNoteHits.size > 0 || micPitchTrail.length > 0;
+  $: showMic = !hiddenTools.has('mic') || micEnabled || micSungSize > 0 || micPitchTrail.length > 0;
   $: showVocal = !hiddenTools.has('vocal') || vocalTraceEnabled || vocalTraceLoading || vocalTraceFrames.length > 0;
   $: showPitch = !hiddenTools.has('pitch') || pitchLineVisible || pitchLineLoading || pitchLineFrames.length > 0;
   $: showStart = !hiddenTools.has('start') || startPastFirstNote;
@@ -1084,7 +1088,8 @@
       vibratoModalX,
       vibratoModalY,
       playbackBeat,
-      pitchTolerance,
+      micDifficulty,
+      vocalDifficulty,
       pitchLineVisible,
     };
     localStorage.setItem(key, JSON.stringify(payload));
@@ -1507,8 +1512,17 @@
   let micRecordedChunks = []; // recorded audio chunks
   let micRecordingStartTime = 0; // playback time when recording started
   let micGain = 1.0;        // mic volume gain (0-2)
+  // The mic delay (lib/micCalibration.js): sung pitches are compared with the song this much earlier
+  let micDelayMs = 0;
+  let micDelayCalibrated = false;
+  let micSpeakerLabel = '';     // where the song plays, as the system names it
+  let micInputLabel = '';
+  let micCalOpen = false;
   let micGainNode = null;   // GainNode for mic volume control
-  let pitchTolerance = 3;   // semitone hit tolerance: 1=hard, 2=medium, 3=easy
+  let micDifficulty = 'easy';   // as UltraStar Deluxe and UltrastarDJ: easy ±2, medium ±1, hard exact (lib/micTrail.js)
+  $: pitchTolerance = toleranceOf(micDifficulty);
+  let vocalDifficulty = 'medium';   // the pink vocal trace's own (it was always ±1)
+  $: vocalTolerance = toleranceOf(vocalDifficulty);
   let micLevel = 0;         // current mic input level (0-1) for indicator
   let micPeakLevel = 0;     // peak-hold level for visibility
   let micOversteering = false;
@@ -1520,12 +1534,15 @@
   let mediaDeviceChangeHandler = null;
   const MIC_EVENT_TOAST_MS = 4000;
   // Sticky prediction state for smoothing
-  let micLastPitch = -1;
-  let micPitchConfidence = 0;
-  let micRecentPitches = []; // rolling window for median smoothing
+  let micRecentPitches = []; // the last 3 pitches, their median is kept (an odd frame doesn't count)
+  const MIC_PAUSE_MS = 150;  // no clear pitch for longer than this is a pause; shorter (breath noise, vibrato, a
+                             // consonant): the last pitch holds
+  const MIC_CLARITY_KEEP = 0.6;   // while singing, a less clear pitch is enough to go on (to start: micClarityThreshold)
+  let micLastVoicedAt = -Infinity;   // performance.now() of the last clear pitch
+  let micLive = null;        // the voice now, while singing: { beat, pitch, notePitch } (held through short dropouts)
+  let micSung = createSungBeats();   // the sung beats per note (lib/micTrail.js)
+  let micSungSize = 0;       // notes with sung beats (micSung isn't reactive)
 
-  // USDX-style sung note tracking: Map<noteId, [{beat, sungPitch, isHit}]>
-  let micNoteHits = new Map();
   let micShowRawTrail = false; // optional raw pitch trail for debugging
 
   // ── Segment recording ──
@@ -1533,7 +1550,7 @@
   let segRecPhase = 'idle';
   let uiModalGuardActive = false;
   // Guard selected toolbar controls while any blocking modal/tool is open.
-  $: uiModalGuardActive = segRecPhase !== 'idle' || segRegenModalOpen || vibratoModalOpen || metronomeToolOpen;
+  $: uiModalGuardActive = segRecPhase !== 'idle' || segRegenModalOpen || vibratoModalOpen || metronomeToolOpen || micCalOpen;
   $: recordingActive.set(uiModalGuardActive);
   let segRecSegmentId = null;       // cleanup segment being recorded
   const SEG_REC_PREROLL_SEC = 4;    // fixed lead-in before segment recording starts
@@ -1579,6 +1596,7 @@
   let vocalTraceLastPitch = -1;
   let vocalTracePitchConfidence = 0;
   let vocalTraceRecentPitches = [];
+  let vocalTraceRaw = new Map();   // step index → raw MIDI pitch (null: unvoiced), read from the file (sampleVocalTrace)
   let quickTraceActive = false;
   let quickTraceEndSec = null;
   const TRACE_SCOPE = 'song'; // 'window' | 'song'
@@ -3211,38 +3229,37 @@
       const vtBeatGap = (VOCAL_TRACE_STEP_SEC * bpm) / 15;
       const frameW = Math.max(2, beatToX(vtBeatGap) - beatToX(0));
       const frameH = noteHeight;
-      const HARD_TOL = 1; // ±1 semitone
 
+      const half = vtBeatGap / 2;   // a frame stands for half a step either side of its point
+      const missColor = 'rgba(255, 140, 50, 0.45)';
       for (const frame of vocalTraceFrames) {
         if (frame.beat < visibleStartBeat - 1 || frame.beat > visibleEndBeat + 1) continue;
+        const from = frame.beat - half, to = frame.beat + half;
 
-        // X and Y are fixed — derived purely from stored beat and sungPitch.
-        let x = beatToX(frame.beat);
-        const missY = pitchToY(frame.sungPitch);
-
-        // Color: check current note at this beat (if any) for hit/miss.
-        // Hits snap to note row (Ultrastar style); misses draw at actual pitch Y.
-        // Frame always draws even if note was moved/deleted.
-        let isHit = false;
-        let drawY = missY;
-        let hitColor = 'rgba(255, 80, 180, 0.45)';
+        // Each note it overlaps (a duet: the singer you edit): a hit fills the note's row, cut at its start and end,
+        // so the steps (25 ms) needn't fall on the beats; a miss is drawn at the pitch heard
+        let drawn = false;
         for (const n of notes) {
-          // a duet: compared with the singer you edit
-          if (n.type !== 'break' && isEditable(n) && frame.beat >= n.startBeat && frame.beat < n.startBeat + n.duration) {
-            const diff = Math.abs(frame.sungPitch - n.pitch);
-            if (diff <= HARD_TOL) {
-              isHit = true;
-              drawY = pitchToY(n.pitch); // snap to note row
-              hitColor = n.isGolden ? 'rgba(255, 215, 0, 0.45)'
-                       : n.isRap   ? 'rgba(255, 152, 0, 0.45)'
-                       :              'rgba(255, 80, 180, 0.45)';
-            }
-            break;
+          if (n.type === 'break' || !isEditable(n)) continue;
+          const nEnd = n.startBeat + n.duration;
+          if (to <= n.startBeat || from >= nEnd) continue;
+          drawn = true;
+          if (micMatches(frame.sungPitch, n.pitch, vocalTolerance)) {
+            const x1 = beatToX(Math.max(from, n.startBeat));
+            const x2 = beatToX(Math.min(to, nEnd));
+            ctx.fillStyle = n.isGolden ? 'rgba(255, 215, 0, 0.45)'
+                          : n.isRap   ? 'rgba(255, 152, 0, 0.45)'
+                          :              'rgba(255, 80, 180, 0.45)';
+            ctx.fillRect(x1, pitchToY(n.pitch) - frameH / 2, Math.max(1, x2 - x1), frameH);
+          } else {
+            ctx.fillStyle = missColor;
+            ctx.fillRect(beatToX(from), pitchToY(frame.sungPitch) - frameH / 2, Math.max(2, frameW), frameH);
           }
         }
-
-        ctx.fillStyle = isHit ? hitColor : 'rgba(255, 140, 50, 0.45)';
-        ctx.fillRect(x, drawY - frameH / 2, Math.max(2, frameW), frameH);
+        if (!drawn) {   // the note was moved or deleted: the frame stays where it was heard
+          ctx.fillStyle = missColor;
+          ctx.fillRect(beatToX(from), pitchToY(frame.sungPitch) - frameH / 2, Math.max(2, frameW), frameH);
+        }
       }
     }
 
@@ -3271,66 +3288,24 @@
     }
 
     // ── USDX-style sung note blocks ──
-    if (micShowTrail && micNoteHits.size > 0) {
+    if (micShowTrail && micSungSize > 0) {
       const visibleStartBeat = xToBeat(0);
       const visibleEndBeat = xToBeat(w);
-      const HARD_TOL = pitchTolerance;
-
       for (const note of notes) {
         if (note.type === 'break') continue;
-        const hits = micNoteHits.get(note.id);
-        if (!hits || hits.length === 0) continue;
-
         const noteEndBeat = note.startBeat + note.duration;
         if (noteEndBeat < visibleStartBeat - 1 || note.startBeat > visibleEndBeat + 1) continue;
-
-        const noteY = pitchToY(note.pitch);
+        const blocks = micSung.blocks(note, 15 / bpm);
+        if (!blocks.length) continue;
         const hitColor = note.isGolden ? 'rgba(255, 215, 0, 0.65)'
                        : note.isRap ? 'rgba(255, 152, 0, 0.65)'
                        : 'rgba(102, 187, 106, 0.7)';
-        const missColor = 'rgba(229, 57, 53, 0.55)'; // red — distinct from VT orange misses
-
-        // frameW: fallback width for the last sample in a note (when no next sample exists)
-        const beatGap = hits.length > 1 ? Math.abs(hits[1].beat - hits[0].beat) : 0.3;
-        const frameW = Math.max(2, beatToX(beatGap) - beatToX(0));
-
-        let i = 0;
-        while (i < hits.length) {
-          const sample = hits[i];
-          // Draw-time hit evaluation — re-evaluate against current note pitch + pitchTolerance
-          const sampleIsHit = Math.abs(sample.sungPitch - note.pitch) <= HARD_TOL;
-
-          if (sampleIsHit) {
-            // Group consecutive hits into one filled bar
-            let endBeat = sample.beat;
-            while (i + 1 < hits.length &&
-                   Math.abs(hits[i + 1].sungPitch - note.pitch) <= HARD_TOL) {
-              i++;
-              endBeat = hits[i].beat;
-            }
-            const xStart = beatToX(sample.beat);
-            // Cap right edge at next sample's x to prevent overlap (rAF spacing is variable)
-            const xEnd = i + 1 < hits.length ? beatToX(hits[i + 1].beat) : beatToX(endBeat) + frameW;
-            ctx.fillStyle = hitColor;
-            ctx.fillRect(xStart, noteY - noteHeight / 2, Math.max(xEnd - xStart, 2), noteHeight);
-          } else {
-            // Group consecutive misses at the same sungPitch (different pitch = different Y row)
-            const missPitch = sample.sungPitch;
-            let endBeat = sample.beat;
-            while (i + 1 < hits.length &&
-                   Math.abs(hits[i + 1].sungPitch - note.pitch) > HARD_TOL &&
-                   hits[i + 1].sungPitch === missPitch) {
-              i++;
-              endBeat = hits[i].beat;
-            }
-            const missY = pitchToY(missPitch);
-            const xStart = beatToX(sample.beat);
-            // Cap right edge at next sample's x to prevent overlap
-            const xEnd = i + 1 < hits.length ? beatToX(hits[i + 1].beat) : beatToX(endBeat) + frameW;
-            ctx.fillStyle = missColor;
-            ctx.fillRect(xStart, missY - noteHeight / 2, Math.max(xEnd - xStart, 2), noteHeight);
-          }
-          i++;
+        const missColor = 'rgba(229, 57, 53, 0.6)';
+        for (const b of blocks) {
+          const x1 = beatToX(b.start);
+          const x2 = beatToX(b.end);
+          ctx.fillStyle = b.correct ? hitColor : missColor;
+          ctx.fillRect(x1, pitchToY(b.pitch) - noteHeight / 2, Math.max(x2 - x1, 2), noteHeight);
         }
       }
     }
@@ -3420,7 +3395,10 @@
 
     // Playback cursor — always visible so user can see position at time 0
     {
-      const cx = beatToX(playbackBeat);
+      // Singing along: drawn the mic delay earlier, where what the mic hears now was sung, so the sung fill grows at
+      // the line. Only the line moves: playback, scrolling and the scoring keep the real position.
+      const singing = micEnabled && isPlaying;
+      const cx = beatToX(singing ? timeToBeat(sungTime(currentTimeSec, micDelayMs, playbackRate)) : playbackBeat);
       const pianoBottom = h - timeAxisHeight;
       ctx.strokeStyle = isPlaying ? '#ff5252' : '#ff8a80';
       ctx.lineWidth = 2;
@@ -6747,14 +6725,14 @@
         let fp = frame.pitch;
         while (fp - note.pitch > 6)  fp -= 12;
         while (fp - note.pitch < -6) fp += 12;
-        const isHit = Math.abs(fp - note.pitch) <= pitchTolerance;
+        const isHit = Math.abs(Math.round(fp) - note.pitch) <= vocalTolerance;
         let endBeat = frame.beat;
         if (isHit) {
           while (i + 1 < noteFrames.length) {
             let fp2 = noteFrames[i + 1].pitch;
             while (fp2 - note.pitch > 6)  fp2 -= 12;
             while (fp2 - note.pitch < -6) fp2 += 12;
-            if (Math.abs(fp2 - note.pitch) > pitchTolerance) break;
+            if (Math.abs(Math.round(fp2) - note.pitch) > vocalTolerance) break;
             i++; endBeat = noteFrames[i].beat;
           }
           const drawnStart = Math.max(frame.beat, note.startBeat);
@@ -6976,6 +6954,7 @@
     if ($storageManagerOpen) return;
     if ($editorHelpOpen) return;
     if ($editorLayoutOpen) return;
+    if (micCalOpen) return;
     // Skip shortcuts when typing in a text/number input field (BPM, GAP, context menu, etc.)
     // For range inputs: only block arrow keys (which move the slider); let all other shortcuts through
     if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') {
@@ -7081,7 +7060,7 @@
       if (e.key.toLowerCase() === 'y' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); selectNoteAtPlayhead(); return; }
       if (e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) { e.preventDefault(); if (!uiModalGuardActive) { micEnabled = !micEnabled; if (micEnabled && vocalTraceEnabled) { vocalTraceEnabled = false; stopVocalTrace(); } toggleMic(); } return; }
       if (e.key.toLowerCase() === 'v' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && hasVocalsAudio) { e.preventDefault(); if (!uiModalGuardActive) { vocalTraceEnabled = !vocalTraceEnabled; if (vocalTraceEnabled && micEnabled) { micEnabled = false; stopMic(); } toggleVocalTrace(); } return; }
-      if (e.key === 'M' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); if (micNoteHits.size > 0) { micShowTrail = !micShowTrail; draw(); } return; }
+      if (e.key === 'M' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); if (micSungSize > 0) { micShowTrail = !micShowTrail; draw(); } return; }
       if (e.key === 'V' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && hasVocalsAudio) { e.preventDefault(); if (vocalTraceFrames.length > 0) { vocalTraceVisible = !vocalTraceVisible; draw(); } return; }
       if (e.code === 'Comma' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); navigateToPosition(-1, e.shiftKey); return; }
       if (e.code === 'Period' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); navigateToPosition(1, e.shiftKey); return; }
@@ -7191,7 +7170,7 @@
     // Shift+M: toggle mic trail visibility (show/hide recorded lines)
     if (e.key === 'M' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
-      if (micNoteHits.size > 0) { micShowTrail = !micShowTrail; draw(); }
+      if (micSungSize > 0) { micShowTrail = !micShowTrail; draw(); }
       return;
     }
 
@@ -8576,9 +8555,52 @@
           showToast('Mic disconnected - switched to default input', MIC_EVENT_TOAST_MS, true);
         }
       }
+      micInputLabel = micDevices.find(d => d.deviceId === micDeviceId)?.label || '';
+      // The system's default output ("Default - JBL Charge 5"); browsers that don't list outputs: one for all
+      const outputs = devices.filter(d => d.kind === 'audiooutput');
+      micSpeakerLabel = (outputs.find(d => d.deviceId === 'default') || outputs[0])?.label || '';
+      refreshMicDelay();
     } catch (err) {
       console.error('[Mic] Failed to enumerate devices:', err);
     }
+  }
+
+  /** The delay for these speakers and this mic: calibrated, else estimated from what the browser says. */
+  function refreshMicDelay() {
+    const saved = calibrationFor(calibrationKey(micSpeakerLabel, micInputLabel));
+    micDelayCalibrated = saved != null;
+    if (saved != null) {
+      micDelayMs = saved;
+      return;
+    }
+    const track = micStream?.getAudioTracks?.()[0];
+    micDelayMs = estimateDelayMs({ outputLatency: micAudioCtx?.outputLatency, baseLatency: micAudioCtx?.baseLatency,
+                                   inputLatency: track?.getSettings?.().latency });
+  }
+
+  async function openMicCalibration() {
+    if (segRecPhase !== 'idle') return;
+    if (!micEnabled) {
+      micEnabled = true;
+      if (vocalTraceEnabled) { vocalTraceEnabled = false; stopVocalTrace(); }
+      await toggleMic();
+      if (!micEnabled) return;   // no mic (permission refused)
+    }
+    if (isPlaying) togglePlayback();
+    micCalOpen = true;
+  }
+
+  function measureMicDelay(onProgress) {
+    if (!micAudioCtx || !micAnalyser || !micDetector) throw new Error('The mic is not on.');
+    return measureDelays({ ctx: micAudioCtx, analyser: micAnalyser,
+                           findPitch: (buf, rate) => micDetector.findPitch(buf, rate),
+                           onProgress, isCancelled: () => !micAnalyser });
+  }
+
+  function saveMicDelay(e) {
+    saveCalibration(calibrationKey(micSpeakerLabel, micInputLabel), e.detail.delayMs);
+    refreshMicDelay();
+    clientLog('MIC', `delay ${micDelayCalibrated ? 'calibrated' : 'estimated'} ${micDelayMs} ms (${micSpeakerLabel || 'default'} / ${micInputLabel || 'default'})`);
   }
 
   async function startMic() {
@@ -9159,92 +9181,42 @@
     if (micGainNode) micGainNode.gain.value = micGain;
   }
 
-  function sampleMicPitch(timeSec) {
+  function sampleMicPitch(playheadSec) {
     if (!micAnalyser || !micDetector || !micInputBuffer) return;
+    const timeSec = sungTime(playheadSec, micDelayMs, playbackRate);   // when what is heard now was sung
+    const sungBeat = timeToBeat(timeSec);
+    const now = performance.now();
 
     micAnalyser.getFloatTimeDomainData(micInputBuffer);
     const [frequency, clarity] = micDetector.findPitch(micInputBuffer, micAudioCtx.sampleRate);
 
-    if (clarity < micClarityThreshold || frequency < 60 || frequency > 2000) {
-      // Silence: decay confidence, reset sticky pitch and rolling window
-      if (micPitchConfidence > 0) micPitchConfidence--;
-      if (micPitchConfidence === 0) { micLastPitch = -1; micRecentPitches = []; }
+    const singing = now - micLastVoicedAt <= MIC_PAUSE_MS;
+    if (clarity < (singing ? MIC_CLARITY_KEEP : micClarityThreshold) || frequency < 60 || frequency > 2000) {
+      if (!singing) { micRecentPitches = []; micLive = null; micSung.silence(); return; }
+      // A short dropout: the fill goes on at the last pitch
+      if (micLive) {
+        const heldNote = editableNoteAt(sungBeat);
+        const held = heldNote ? wrapToNote(micLive.pitch, heldNote.pitch) : micLive.pitch;
+        micLive = { beat: sungBeat, pitch: held, notePitch: heldNote?.pitch ?? null };
+        micSung.sample({ beat: sungBeat, note: heldNote, pitch: held, tolerance: pitchTolerance });
+        if (micSung.size !== micSungSize) micSungSize = micSung.size;
+      }
       return;
     }
+    if (now - micLastVoicedAt > MIC_PAUSE_MS) micRecentPitches = [];
+    micLastVoicedAt = now;
+    const rawPitch = midiOf(frequency);
 
-    // Convert frequency to MIDI pitch
-    let midiPitch = Math.round(12 * Math.log2(frequency / 440) + 69);
-    const rawPitch = midiPitch;
+    // The note sung at that moment (a duet: the singer you edit); between notes nothing is scored, as in the games
+    const targetNote = editableNoteAt(sungBeat);
+    // The median of the last 3 frames, each an octave nearer the note: one odd frame doesn't count
+    micRecentPitches.push(targetNote ? wrapToNote(rawPitch, targetNote.pitch) : rawPitch);
+    if (micRecentPitches.length > 3) micRecentPitches.shift();
+    const midiPitch = medianOf(micRecentPitches);
+    micLive = { beat: sungBeat, pitch: midiPitch, notePitch: targetNote?.pitch ?? null };
 
-    // ── Find which note (if any) the current beat falls in (a duet: the singer you edit) ──
-    const currentBeat = timeToBeat(timeSec);
-    let targetNote = null;
-    for (const note of notes) {
-      if (note.type === 'break' || !isEditable(note)) continue;
-      if (currentBeat >= note.startBeat && currentBeat < note.startBeat + note.duration) {
-        targetNote = note;
-        break;
-      }
-    }
-
-    // USDX mode: only detect pitch during note regions
-    if (!targetNote) {
-      // Keep the rolling state alive but don't record anything
-      micRecentPitches.push(midiPitch);
-      if (micRecentPitches.length > 5) micRecentPitches.shift();
-      return;
-    }
-
-    const targetPitch = targetNote.pitch;
-
-    // ── Rolling median smoothing (always on — suppresses vibrato) ──
-    micRecentPitches.push(midiPitch);
-    if (micRecentPitches.length > 5) micRecentPitches.shift();
-    const sorted = [...micRecentPitches].sort((a, b) => a - b);
-    midiPitch = sorted[Math.floor(sorted.length / 2)];
-
-    // Sticky prediction: hold stable pitch through brief jumps
-    if (micLastPitch > 0) {
-      const drift = Math.abs(midiPitch - micLastPitch);
-      if (drift === 0) {
-        micPitchConfidence = Math.min(8, micPitchConfidence + 1);
-      } else if (drift <= 2 && micPitchConfidence >= 4) {
-        midiPitch = micLastPitch;
-        micPitchConfidence--;
-      } else {
-        micPitchConfidence = 1;
-      }
-    } else {
-      micPitchConfidence = 1;
-    }
-    micLastPitch = midiPitch;
-
-    // ── Octave correction toward target note ──
-    while (midiPitch - targetPitch > 6) midiPitch -= 12;
-    while (midiPitch - targetPitch < -6) midiPitch += 12;
-
-    // Clamp to realistic vocal range: C2 (36) to C6 (84)
-    if (midiPitch < 36) midiPitch += 12;
-    if (midiPitch > 84) midiPitch -= 12;
-
-    // ── Determine hit/miss ──
-    const isHit = Math.abs(midiPitch - targetPitch) <= pitchTolerance;
-
-    // Store in per-note hit map
-    if (!micNoteHits.has(targetNote.id)) {
-      micNoteHits.set(targetNote.id, []);
-    }
-    // Clear-ahead: remove any old hits at or beyond current beat (handles rewind/re-record)
-    const hits = micNoteHits.get(targetNote.id);
-    if (hits.length > 0 && hits[hits.length - 1].beat >= currentBeat) {
-      // Find first hit at or beyond currentBeat and truncate
-      let cutIdx = hits.length;
-      for (let j = 0; j < hits.length; j++) {
-        if (hits[j].beat >= currentBeat - 0.01) { cutIdx = j; break; }
-      }
-      hits.length = cutIdx;
-    }
-    hits.push({ beat: currentBeat, sungPitch: midiPitch, isHit });
+    micSung.sample({ beat: sungBeat, note: targetNote, pitch: midiPitch, tolerance: pitchTolerance });
+    if (micSung.size !== micSungSize) micSungSize = micSung.size;
 
     // Optional: raw trail for debugging
     if (micShowRawTrail) {
@@ -9253,12 +9225,20 @@
     }
   }
 
+  function editableNoteAt(beat) {
+    for (const note of notes) {
+      if (note.type === 'break' || !isEditable(note)) continue;
+      if (beat >= note.startBeat && beat < note.startBeat + note.duration) return note;
+    }
+    return null;
+  }
+
   function clearMicTrail() {
     micPitchTrail = [];
-    micNoteHits = new Map();
-    micLastPitch = -1;
-    micPitchConfidence = 0;
+    micSung.clear();
+    micSungSize = 0;
     micRecentPitches = [];
+    micLive = null;
     draw();
   }
 
@@ -9285,6 +9265,7 @@
         }
       }
       vocalTraceDecodedBuffer = buffer;
+      vocalTraceRaw = new Map();
       vocalTraceSampleBuf = new Float32Array(2048);
       vocalTraceDetector = PitchDetector.forFloat32Array(2048);
       if (vocalTraceFrames.length === 0) {
@@ -9303,6 +9284,7 @@
   function stopVocalTrace() {
     // Keep note/between data so it stays visible after unchecking
     vocalTraceDecodedBuffer = null;
+    vocalTraceRaw = new Map();
     vocalTraceSampleBuf = null;
     vocalTraceDetector = null;
     vocalTraceLastPitch = -1;
@@ -9389,34 +9371,55 @@
     // console.log(`[VocalTrace] Warmed up: window=${vocalTraceRecentPitches.length} frames, lastPitch=${vocalTraceLastPitch}, startTimeSec=${startTimeSec.toFixed(3)}`);
   }
 
+  // A reading this clear counts only next to a clear one (consonants, the start and end of a sound are less clear)
+  const VOCAL_TRACE_WEAK_CLARITY = 0.4;
+  const VOCAL_TRACE_WEAK_REACH = 4;        // steps (100 ms) to look for a clear reading
+  const VOCAL_TRACE_WEAK_SEMITONES = 2;    // ... at most this far from it
+
+  /** The reading at a step, its window centred on it: { pitch (MIDI, rounded), clarity } or null (no pitch at all). */
+  function vocalTraceReadingAt(step) {
+    if (vocalTraceRaw.has(step)) return vocalTraceRaw.get(step);
+    const sampleRate = vocalTraceDecodedBuffer.sampleRate;
+    const channelData = vocalTraceDecodedBuffer.getChannelData(0);
+    const fftSize = vocalTraceSampleBuf.length;
+    const startSample = Math.round(step * VOCAL_TRACE_STEP_SEC * sampleRate) - fftSize / 2;
+    let reading = null;
+    if (startSample >= 0 && startSample + fftSize <= channelData.length) {
+      vocalTraceSampleBuf.set(channelData.subarray(startSample, startSample + fftSize));
+      const [frequency, clarity] = vocalTraceDetector.findPitch(vocalTraceSampleBuf, sampleRate);
+      if (clarity >= VOCAL_TRACE_WEAK_CLARITY && frequency >= 60 && frequency <= 2000) {
+        reading = { pitch: Math.round(12 * Math.log2(frequency / 440) + 69), clarity };
+      }
+    }
+    vocalTraceRaw.set(step, reading);
+    return reading;
+  }
+
+  /** The pitch sung at a step, or null: a clear reading, or a less clear one with a clear one near it at about the same
+   * pitch (octave-invariant). */
+  function vocalTraceRawAt(step) {
+    const r = vocalTraceReadingAt(step);
+    if (!r) return null;
+    if (r.clarity >= micClarityThreshold) return r.pitch;
+    for (let k = 1; k <= VOCAL_TRACE_WEAK_REACH; k++) {
+      for (const near of [vocalTraceReadingAt(step - k), vocalTraceReadingAt(step + k)]) {
+        if (near && near.clarity >= micClarityThreshold
+            && octaveDistance(r.pitch, near.pitch) <= VOCAL_TRACE_WEAK_SEMITONES) return r.pitch;
+      }
+    }
+    return null;
+  }
+
   function sampleVocalTrace(timeSec) {
     if (!vocalTraceDecodedBuffer || !vocalTraceDetector || !vocalTraceSampleBuf) return;
 
-    const sampleRate = vocalTraceDecodedBuffer.sampleRate;
-    const channelData = vocalTraceDecodedBuffer.getChannelData(0);
-    const startSample = Math.floor(timeSec * sampleRate);
-    const fftSize = 2048;
-
-    if (startSample + fftSize > channelData.length) return;
-    for (let i = 0; i < fftSize; i++) vocalTraceSampleBuf[i] = channelData[startSample + i];
-
-    const [frequency, clarity] = vocalTraceDetector.findPitch(vocalTraceSampleBuf, sampleRate);
-    const currentBeatForLog = timeToBeat(timeSec);
-
-    if (clarity < micClarityThreshold || frequency < 60 || frequency > 2000) {
-      // console.log(`[VT:sample] beat=${currentBeatForLog.toFixed(3)} timeSec=${timeSec.toFixed(4)} UNVOICED clarity=${clarity.toFixed(2)} freq=${frequency.toFixed(1)}`);
-      vocalTraceRecentPitches = [];
-      vocalTraceLastPitch = -1;
-      return;
-    }
-
-    let midiPitch = Math.round(12 * Math.log2(frequency / 440) + 69);
-
-    // Rolling median smoothing
-    vocalTraceRecentPitches.push(midiPitch);
-    if (vocalTraceRecentPitches.length > 5) vocalTraceRecentPitches.shift();
-    const sorted = [...vocalTraceRecentPitches].sort((a, b) => a - b);
-    midiPitch = sorted[Math.floor(sorted.length / 2)];
+    // The file is all there: the median of the 2 steps before and the 2 after, so a new pitch shows where it starts
+    // (a median of the last 5 showed it 2 steps late) and the window is centred on the point (it started there: early)
+    const step = Math.round(timeSec / VOCAL_TRACE_STEP_SEC);
+    if (vocalTraceRawAt(step) == null) return;
+    const around = [-2, -1, 0, 1, 2].map(k => vocalTraceRawAt(step + k)).filter(p => p != null);
+    let midiPitch = [...around].sort((a, b) => a - b)[Math.floor(around.length / 2)];
+    const currentBeatForLog = timeToBeat(step * VOCAL_TRACE_STEP_SEC);
     vocalTraceLastPitch = midiPitch;
 
     // Clamp to vocal range
@@ -9425,10 +9428,11 @@
 
     const currentBeat = currentBeatForLog;
 
-    // Only record inside a note window — no frames in gaps between notes.
+    // Only record where a note is — a frame stands for half a step either side, so one that reaches into a note counts
+    const halfStep = (VOCAL_TRACE_STEP_SEC * bpm) / 15 / 2;
     let noteForBeat = null;
     for (const n of notes) {
-      if (n.type !== 'break' && isEditable(n) && currentBeat >= n.startBeat && currentBeat < n.startBeat + n.duration) {
+      if (n.type !== 'break' && isEditable(n) && currentBeat + halfStep > n.startBeat && currentBeat - halfStep < n.startBeat + n.duration) {
         noteForBeat = n; break;
       }
     }
@@ -9569,23 +9573,23 @@
   }
 
   async function exportMicTrail() {
-    // Convert USDX note hits to exportable format
+    // The sung beats per note
     const noteHitsData = {};
-    for (const [noteId, hits] of micNoteHits) {
-      const note = notes.find(n => n.id === noteId);
+    for (const [noteId, sung] of Object.entries(micSung.summary())) {
+      const note = notes.find(n => String(n.id) === noteId);
       if (note) {
         noteHitsData[noteId] = {
           target: { start: note.startBeat, dur: note.duration, pitch: note.pitch, text: note.syllable },
-          totalSamples: hits.length,
-          hitSamples: hits.filter(h => h.isHit).length,
-          hitRate: hits.length > 0 ? +(hits.filter(h => h.isHit).length / hits.length * 100).toFixed(1) : 0,
-          samples: hits
+          sungBeats: sung.sungBeats,
+          correctBeats: sung.correctBeats,
+          hitRate: sung.sungBeats > 0 ? +(sung.correctBeats / sung.sungBeats * 100).toFixed(1) : 0,
+          beats: sung.beats
         };
       }
     }
     const trailData = {
       exported: new Date().toISOString(),
-      settings: { mode: 'usdx', clarityThreshold: micClarityThreshold },
+      settings: { mode: 'usdx', difficulty: micDifficulty, micDelayMs, clarityThreshold: micClarityThreshold },
       song: { bpm, gapMs, noteCount: notes.filter(n => n.type !== 'break').length },
       noteHits: noteHitsData,
       rawSamples: micPitchTrail.map(s => ({
@@ -9996,8 +10000,11 @@
         if (typeof uiPrefs.micDeviceId === 'string') {
           micDeviceId = uiPrefs.micDeviceId;
         }
-        if (typeof uiPrefs.pitchTolerance === 'number' && [1, 2, 3].includes(uiPrefs.pitchTolerance)) {
-          pitchTolerance = uiPrefs.pitchTolerance;
+        if (DIFFICULTIES.some(d => d.id === uiPrefs.vocalDifficulty)) vocalDifficulty = uiPrefs.vocalDifficulty;
+        if (DIFFICULTIES.some(d => d.id === uiPrefs.micDifficulty)) {
+          micDifficulty = uiPrefs.micDifficulty;
+        } else if (typeof uiPrefs.pitchTolerance === 'number') {   // the old setting (±3 / ±2 / ±1)
+          micDifficulty = difficultyFromOldTolerance(uiPrefs.pitchTolerance);
         }
         if (typeof uiPrefs.pitchLineVisible === 'boolean') {
           pitchLineVisible = uiPrefs.pitchLineVisible;
@@ -10444,6 +10451,10 @@
         }} title={uiModalGuardActive ? 'Disabled while modal is active' : 'Microphone sing-along (M)'}>
           Mic <span class="mic-icon-wrap" class:mic-off={!micEnabled}>🎙️</span>
         </button>
+        <button class="tool-btn sm mic-delay-btn" class:disabled-audio={uiModalGuardActive} on:click={() => { if (!uiModalGuardActive) openMicCalibration(); }}
+                title={micEnabled ? `Mic delay ${micDelayMs} ms (${micDelayCalibrated ? 'calibrated' : 'estimated'}): calibrate so your singing lines up with the notes` : 'Calibrate the mic so your singing lines up with the notes'}>
+          ⏱ {micEnabled ? `${micDelayMs} ms` : 'Calibrate'}{#if micEnabled && !micDelayCalibrated}<span class="mic-delay-estimated">?</span>{/if}
+        </button>
       {#if micEnabled}
         <div class="mic-level" title="Mic input level — tap the mic to check">
           <div class="mic-level-bar" style="height:{Math.round(micLevel * 100)}%"
@@ -10454,10 +10465,8 @@
            value={Math.round(micGain * 100)}
            on:input={handleMicGainInput}
                title="Mic volume: {Math.round(micGain * 100)}%" />
-        <select class="mic-select" bind:value={pitchTolerance} on:change={() => { draw(); saveEditorUiPrefs('pitch-tolerance'); }} title="Pitch tolerance (difficulty)">
-          <option value={1}>Hard (±1)</option>
-          <option value={2}>Medium (±2)</option>
-          <option value={3}>Easy (±3)</option>
+        <select class="mic-select" bind:value={micDifficulty} on:change={() => { draw(); saveEditorUiPrefs('mic-difficulty'); }} title="Difficulty: how many semitones off still count (as in UltraStar)">
+          {#each DIFFICULTIES as d}<option value={d.id}>{d.label}</option>{/each}
         </select>
         {#if micShowRawTrail && micPitchTrail.length > 0}
           <button class="tool-btn sm" on:click={exportMicTrail} title="Export mic trail as JSON">📋 Export</button>
@@ -10470,7 +10479,7 @@
           </select>
         {/if}
       {/if}
-      {#if micNoteHits.size > 0 || micPitchTrail.length > 0}
+      {#if micSungSize > 0 || micPitchTrail.length > 0}
         {#if micShowTrail}
           <button class="tool-btn sm active" on:click={() => { micShowTrail = false; draw(); }} title="Hide sung blocks"><span class="mic-icon-wrap">👁</span></button>
         {:else}
@@ -10512,6 +10521,12 @@
               <button class="tool-btn sm" on:click={() => { vocalTraceVisible = true; draw(); }} title="Show vocal trace"><span class="mic-icon-wrap mic-off">👁</span></button>
             {/if}
             <button class="tool-btn sm" on:click={clearVocalTrace} title="Clear vocal trace">🗑</button>
+          {/if}
+          {#if vocalTraceEnabled || vocalTraceFrames.length > 0}
+            <select class="mic-select" bind:value={vocalDifficulty} on:change={() => { draw(); saveEditorUiPrefs('vocal-difficulty'); }}
+                    title="Difficulty of the vocal trace: how many semitones off the vocals may be and still count (as in UltraStar)">
+              {#each DIFFICULTIES as d}<option value={d.id}>{d.label}</option>{/each}
+            </select>
           {/if}
         </div>
         <div id="pitch-line-controls-wrapper" class:tool-hidden={!showPitch}>
@@ -11451,6 +11466,8 @@
   {/if}
 
   <FixSpacesModal bind:open={fixSpacesModalOpen} on:fix={autoFixWordSpaces} />
+  <MicCalibrationModal bind:open={micCalOpen} delayMs={micDelayMs} calibrated={micDelayCalibrated}
+                       speaker={micSpeakerLabel} mic={micInputLabel} measure={measureMicDelay} on:save={saveMicDelay} />
 
   <!-- Text Editor Modal -->
   {#if selectAllOpen}
@@ -12473,13 +12490,16 @@
     font-style: italic;
   }
 
+  /* As wide as what's in it: the mic's controls appear when it's on, show and clear after singing */
   #mic-controls-wrapper {
     display: flex;
     align-items: center;
     gap: 10px;
-    width: 400px;
-    border: 1px solid #333;
-    border-radius: 4px;
+    width: max-content;
+    /* a group: tinted like the green sung fill */
+    background: rgba(102, 187, 106, 0.08);
+    border: 1px solid rgba(102, 187, 106, 0.35);
+    border-radius: 6px;
   }
 
   #_outer_wrapper {
@@ -12525,14 +12545,20 @@
 
   .tool-btn:hover { background: #333; }
 
+  /* As wide as what's in it: buttons appear after a trace (show, clear, difficulty) */
   #vocal_trace-controls-wrapper {
     display: flex;
     align-items: center;
     gap: 10px;
-    width: 175px;
-    border: 1px solid #333;
-    border-radius: 4px;
+    width: max-content;
+    /* a group: tinted like the pink trace it draws */
+    background: rgba(255, 80, 180, 0.08);
+    border: 1px solid rgba(255, 80, 180, 0.35);
+    border-radius: 6px;
   }
+  #vocal_trace-controls-wrapper > *, #mic-controls-wrapper > * { flex-shrink: 0; }
+  /* room after the last button, but not around a single one */
+  #vocal_trace-controls-wrapper:has(> :nth-child(2)), #mic-controls-wrapper:has(> :nth-child(2)) { padding-right: 6px; }
 
   .zoom-label {
     color: #888;
@@ -13615,6 +13641,8 @@
     font-size: 0.9rem;
   }
 
+  .mic-delay-btn { white-space: nowrap; }
+  .mic-delay-estimated { color: #fbbf24; margin-left: 2px; }
   .modal-overlay {
     position: fixed;
     inset: 0;
