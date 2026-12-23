@@ -5,6 +5,8 @@ All notable changes to Ultrastar Creator Tool. Newest first.
 ## Unreleased
 
 ### ✨ New
+- **Keys for the sound in the editor**: 6 plays the vocals, 7 the edited vocals, 8 the full mix, and B switches
+  between the vocals and the full mix, also while the song plays. The buttons explain in their tips what you hear
 - **Replace the full mix from YouTube**: the YouTube field in Step 1 stays there when the song has a full mix, with the
   song's link in it. Another link replaces the mix, after a question; the old one is kept until the new one is ready
 - **Download the audio in Step 1**: the full mix, vocals and instrumental each have a Download button, also before there
@@ -18,6 +20,8 @@ All notable changes to Ultrastar Creator Tool. Newest first.
   speaker and mic, and can also be set by hand
 
 ### 🔧 Improved
+- **Help & Shortcuts window easier to read**: one shortcut per line with the keys lined up, in boxes by topic, and a
+  new Sound box for the keys 6 to 0
 - **Singing along works like UltraStar**: Easy now counts ±2 semitones, Medium ±1 and Hard only the exact note, as in
   UltraStar Deluxe and UltrastarDJ (before ±3, ±2, ±1). Your sung fill grows smoothly beat by beat, wrong parts show in
   red at the pitch you sang, and pauses stay open. While you sing, the playhead moves with the front of

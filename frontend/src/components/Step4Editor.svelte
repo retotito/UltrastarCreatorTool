@@ -6367,6 +6367,24 @@
     saveEditorUiPrefs('audio-source');
   }
 
+  // One way to pick the sound, for the buttons and the keys 6 / 7 / 8 / B
+  function pickAudioSource(source) {
+    if (segRecAudioSwitchLocked) return;
+    if (source === 'original') {
+      if (!hasOriginalAudio) handleMissingAudio('original');
+      else if (audioSource !== 'original') switchAudioSource('original');
+      return;
+    }
+    if (!hasVocalsAudio) { handleMissingAudio('vocals'); return; }
+    if (source === 'edited' && !cleanedAudioAvailable && segRecPatched.size === 0) return;
+    if (source !== audioSource) switchAudioSource(source);
+  }
+
+  // B: between the voice alone and the whole song (from Edited it goes to the full mix)
+  function toggleVocalsFullMix() {
+    pickAudioSource(audioSource === 'original' ? 'vocals' : 'original');
+  }
+
   async function handleMissingAudio(type) {
     if (type === 'vocals') {
       const ok = await showConfirm('No vocals track available.\n\nGo to Step 1 to extract vocals from the mix or upload a vocals file?', { confirmLabel: 'Go to Step 1' });
@@ -7016,6 +7034,13 @@
       e.preventDefault();
       setViewMode(VIEW_MODES[Number(e.key) - 1]);
       return;
+    }
+
+    // 6 / 7 / 8: Vocals, Edited, Full Mix · B: Vocals ↔ Full Mix (also while playing)
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      const source = { '6': 'vocals', '7': 'edited', '8': 'original' }[e.key];
+      if (source) { e.preventDefault(); pickAudioSource(source); return; }
+      if (e.key.toLowerCase() === 'b' && !e.shiftKey) { e.preventDefault(); toggleVocalsFullMix(); return; }
     }
 
     // Line by line is a preview: no editing. ←/→ go line by line (Shift: 1 s), Esc goes back to Page
@@ -10713,12 +10738,15 @@
         </div>
       </div>
       <div id="audio-source-wrapper">
-        <div class="audio-source-toggle segmented" title="Audio source">
-          <button class="tool-btn sm" class:active={audioSource === 'vocals'} class:disabled-audio={!hasVocalsAudio || segRecAudioSwitchLocked} disabled={segRecAudioSwitchLocked} on:click={() => { if (segRecAudioSwitchLocked) return; hasVocalsAudio ? switchAudioSource('vocals') : handleMissingAudio('vocals'); }} title={segRecAudioSwitchLocked ? 'Disabled while recording is active' : hasVocalsAudio ? 'Original vocals (unedited)' : 'No vocals — go to Step 1'}>Vocals 🎤</button>
-          <button class="tool-btn sm" class:active={audioSource === 'edited'} class:disabled-audio={!hasVocalsAudio || (!cleanedAudioAvailable && segRecPatched.size === 0) || segRecAudioSwitchLocked} disabled={segRecAudioSwitchLocked} on:click={() => { if (segRecAudioSwitchLocked) return; if (!hasVocalsAudio) { handleMissingAudio('vocals'); return; } if (!cleanedAudioAvailable && segRecPatched.size === 0) return; switchAudioSource('edited'); }} title={segRecAudioSwitchLocked ? 'Disabled while recording is active' : cleanedAudioAvailable || segRecPatched.size > 0 ? (segRecPatched.size > 0 ? 'Edited vocals (with spliced recordings)' : 'Cleaned vocals (muted cleanup regions)') : 'No edits yet — add cleanup segments first'}>Edited 🎙</button>
-          <button class="tool-btn sm" class:active={audioSource === 'original'} class:disabled-audio={!hasOriginalAudio || segRecAudioSwitchLocked} disabled={segRecAudioSwitchLocked} on:click={() => { if (segRecAudioSwitchLocked) return; hasOriginalAudio ? switchAudioSource('original') : handleMissingAudio('original'); }} title={segRecAudioSwitchLocked ? 'Disabled while recording is active' : hasOriginalAudio ? 'Full mix' : 'No full mix — go to Step 1 to upload'}>Full Mix 🎵</button>
+        <div class="audio-source-toggle segmented">
+          <button class="tool-btn sm" class:active={audioSource === 'vocals'} class:disabled-audio={!hasVocalsAudio || segRecAudioSwitchLocked} disabled={segRecAudioSwitchLocked} on:click={() => pickAudioSource('vocals')}
+            title={segRecAudioSwitchLocked ? 'Not while recording' : hasVocalsAudio ? "Hear only the singer's voice, without the music. Best for placing notes. (6 · B switches to the full mix)" : 'No vocals yet: go to Step 1'}>Vocals 🎤</button>
+          <button class="tool-btn sm" class:active={audioSource === 'edited'} class:disabled-audio={!hasVocalsAudio || (!cleanedAudioAvailable && segRecPatched.size === 0) || segRecAudioSwitchLocked} disabled={segRecAudioSwitchLocked} on:click={() => pickAudioSource('edited')}
+            title={segRecAudioSwitchLocked ? 'Not while recording' : cleanedAudioAvailable || segRecPatched.size > 0 ? 'Hear the voice with your cleanups and recorded pieces. (7)' : 'Nothing edited yet. Mark noise to clean up, or record a piece, first. (7)'}>Edited 🎙</button>
+          <button class="tool-btn sm" class:active={audioSource === 'original'} class:disabled-audio={!hasOriginalAudio || segRecAudioSwitchLocked} disabled={segRecAudioSwitchLocked} on:click={() => pickAudioSource('original')}
+            title={segRecAudioSwitchLocked ? 'Not while recording' : hasOriginalAudio ? 'Hear the whole song with the music, as it sounds in the game. (8 · B switches back to the vocals)' : 'No full mix yet: go to Step 1 to add it'}>Full Mix 🎵</button>
         </div>
-        <div class="volume-control" title="Audio volume">
+        <div class="volume-control" title="Volume. Click the speaker to mute.">
           <span class="volume-icon" on:click={toggleMuteVocal}>
             {muteVocal ? '🔇' : audioVolume < 0.3 ? '🔈' : audioVolume < 0.7 ? '🔉' : '🔊'}
           </span>
