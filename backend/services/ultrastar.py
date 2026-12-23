@@ -12,6 +12,7 @@ USDB_KNOWN_HEADERS = {
     'START', 'END', 'PREVIEWSTART', 'MEDLEYSTARTBEAT', 'MEDLEYENDBEAT',
     'RELATIVE', 'ENCODING', 'TAGS',
     'P1', 'P2', 'DUETSINGERP1', 'DUETSINGERP2',  # duets
+    'USCT',  # the version of this app that saved the song (format_for_download)
 }
 
 
@@ -53,11 +54,32 @@ def _remove_header(content: str, key: str) -> str:
     return "\n".join(lines)
 
 
+def _version_key(version: str) -> Optional[tuple]:
+    numbers = re.findall(r'\d+', version or '')
+    return tuple(int(n) for n in numbers) if numbers else None
+
+
+def usct_header(content: str) -> str:
+    """The #USCT value in a .txt (the app version that last saved it), or ''."""
+    m = re.search(r'^#USCT:(.*)$', content, flags=re.MULTILINE | re.IGNORECASE)
+    return m.group(1).strip() if m else ''
+
+
+def usct_value(content: str, app_version: Optional[str]) -> str:
+    """The #USCT a .txt should have: this app's version, unless the file has a newer one (an older app doesn't set
+    it back). '' when neither is known."""
+    stored = usct_header(content)
+    stored_key, app_key = _version_key(stored), _version_key(app_version or '')
+    if stored_key and (not app_key or stored_key > app_key):
+        return stored
+    return (app_version or '').strip()
+
+
 # The order of USDB's own charts; the games don't mind.
 _HEADER_ORDER = ['ARTIST', 'TITLE', 'MP3', 'VOCALS', 'INSTRUMENTAL', 'CREATOR', 'EDITION', 'COVER', 'BACKGROUND', 'GENRE',
                  'YEAR', 'LANGUAGE', 'BPM', 'GAP', 'VIDEO', 'VIDEOGAP', 'START', 'END', 'PREVIEWSTART', 'MEDLEYSTARTBEAT',
                  'MEDLEYENDBEAT', 'RELATIVE', 'ENCODING', 'TAGS', 'COMMENT', 'YOUTUBE', 'P1', 'P2', 'DUETSINGERP1',
-                 'DUETSINGERP2']
+                 'DUETSINGERP2', 'USCT']
 _DOWNLOAD_NOTE = re.compile(r'^([:*RFG] \d+ \d+ -?\d+ )(.*)$')
 _SPACES = re.compile(r'[\t  -   　]')
 _INVISIBLE = re.compile(r'[\u0000-\u001f\u007f-\u009f​⁠﻿]')
@@ -124,7 +146,7 @@ def _clean_note_lines(content: str) -> str:
 
 
 def format_for_download(content: str, include_vocals: bool = True, include_instrumental: bool = True,
-                        include_video: bool = True, audio_ext: str = ".mp3") -> str:
+                        include_video: bool = True, audio_ext: str = ".mp3", app_version: Optional[str] = None) -> str:
     """Turn a stored .txt into the file the user downloads, as the UltraStar format and USDB's charts have it.
 
     - YASS-style line breaks (``- 12 14`` → ``- 12``)
@@ -133,6 +155,7 @@ def format_for_download(content: str, include_vocals: bool = True, include_instr
     - note texts cleaned (`clean_syllable`), no `-` from older versions (`strip_added_hyphens`)
     - pitches relative to C4 = 0 (the app works in MIDI numbers)
     - unknown and duplicate headers removed, values trimmed, in USDB's order; no blank lines; CRLF line endings
+    - ``#USCT`` is the version of this app (``app_version``) that saved it, last of the headers (`usct_value`)
     """
     content = re.sub(r'\r\n?', '\n', content)
     content = re.sub(r'^(- \d+) \d+$', r'\1', content, flags=re.MULTILINE)
@@ -153,6 +176,10 @@ def format_for_download(content: str, include_vocals: bool = True, include_instr
         content = _remove_header(content, "INSTRUMENTAL")
     if not include_video:
         content = _remove_header(content, "VIDEO")
+    usct = usct_value(content, app_version)
+    content = _remove_header(content, "USCT")
+    if usct:
+        content = f"#USCT:{usct}\n{content}"
 
     headers = {}
     body = []
@@ -173,7 +200,7 @@ def format_for_download(content: str, include_vocals: bool = True, include_instr
     return content
 
 
-def format_for_usdb(content: str, youtube_id: Optional[str]) -> str:
+def format_for_usdb(content: str, youtube_id: Optional[str], app_version: Optional[str] = None) -> str:
     """The downloaded .txt for uploading to USDB. It differs from the file for the game only where USDB's tools need it:
     `#VIDEO` holds the YouTube id (`v=…`, the one thing USDB Syncer finds the video by) instead of a file name, no
     `#YOUTUBE`, no vocals and instrumental files. A duet has its singers in the tags and [DUET] in the title."""
@@ -193,7 +220,7 @@ def format_for_usdb(content: str, youtube_id: Optional[str]) -> str:
         content = _remove_header(content, 'VIDEOGAP')
     if tags:
         content = f"#VIDEO:{','.join(tags)}\n{content}"
-    return format_for_download(content, include_vocals=False, include_instrumental=False)
+    return format_for_download(content, include_vocals=False, include_instrumental=False, app_version=app_version)
 
 
 def _fmt_bpm(bpm: float) -> str:

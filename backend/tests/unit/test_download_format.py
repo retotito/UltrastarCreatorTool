@@ -2,7 +2,8 @@
 
 import pytest
 
-from services.ultrastar import clean_syllable, format_for_download, format_for_usdb, strip_added_hyphens, to_midi_pitches
+from services.ultrastar import (clean_syllable, format_for_download, format_for_usdb, strip_added_hyphens, to_midi_pitches,
+                                usct_value)
 
 STORED = "\n".join([
     "#ARTIST:A",
@@ -189,3 +190,35 @@ def test_blank_and_doubled_lines_are_gone(ending):
 
 def test_the_usdb_file_leaves_out_a_video_gap_of_zero():
     assert "VIDEOGAP" not in format_for_usdb(CHART.replace("#VIDEOGAP:1.5", "#VIDEOGAP:0.0"), "dQw4w9WgXcQ")
+
+
+def test_app_version_is_the_last_header_and_replaces_an_older_one():
+    out = lines(format_for_download("#USCT:4.0.0\n" + STORED, app_version="5.0.5"))
+    headers = [ln for ln in out if ln.startswith("#")]
+    assert headers[-1] == "#USCT:5.0.5"
+    assert sum(ln.startswith("#USCT:") for ln in out) == 1
+
+
+def test_no_app_version_no_tag():
+    assert "#USCT" not in format_for_download(STORED)
+
+
+def test_usdb_file_has_the_app_version():
+    assert "#USCT:5.0.5\r\n" in format_for_usdb(STORED, None, app_version="5.0.5")
+
+
+def test_a_newer_version_in_the_file_stays():
+    out = format_for_download("#USCT:5.1.0\n" + STORED, app_version="5.0.10")
+    assert "#USCT:5.1.0\r\n" in out
+
+
+@pytest.mark.parametrize("content, app, expected", [
+    ("#TITLE:T\n", "5.0.5", "5.0.5"),                 # no tag yet: added
+    ("#TITLE:T\n#USCT:5.0.4\n", "5.0.5", "5.0.5"),    # older: updated
+    ("#TITLE:T\n#USCT:5.0.10\n", "5.0.9", "5.0.10"),  # newer than this app: kept (numbers, not text)
+    ("#TITLE:T\n#USCT:5.0.5\n", None, "5.0.5"),       # version unknown: kept
+    ("#TITLE:T\n#USCT:odd\n", "5.0.5", "5.0.5"),      # not a version: replaced
+    ("#TITLE:T\n", None, ""),
+])
+def test_usct_value(content, app, expected):
+    assert usct_value(content, app) == expected

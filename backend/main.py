@@ -80,7 +80,8 @@ from utils.error_handler import (
 from services.http_range import RangeNotSatisfiable, parse_range
 from services.session_store import save_session_file
 from services.hf_cache import fix_windows_cache
-from services.ultrastar import video_assets_from_headers, video_gap_header
+from services.ultrastar import usct_header, usct_value, video_assets_from_headers, video_gap_header
+from services.app_version import app_version
 
 try:
     fix_windows_cache()   # Windows: Hugging Face cache files the app can open (no symlinks)
@@ -1535,10 +1536,13 @@ def _parse_import_txt(txt_content: str) -> tuple:
     genre = headers.get("GENRE", "")
     year = headers.get("YEAR", "")
     edition = headers.get("EDITION", "")
+    creator = headers.get("CREATOR", "").strip()   # the original creator stays; the app's old default isn't one
+    if creator.lower() == "ultrastar creator tool":
+        creator = ""
 
     return txt_content, parsed, {"bpm": bpm, "gap_ms": gap_ms, "headers": headers, "artist": artist, "title": title,
                                  "language": language, "language2": language2, "genre": genre, "year": year,
-                                 "edition": edition}
+                                 "edition": edition, "creator": creator}
 
 
 def _finish_import(session_id: str, txt_content: str, parsed: dict, meta: dict, original_path: Optional[str],
@@ -1603,6 +1607,7 @@ def _finish_import(session_id: str, txt_content: str, parsed: dict, meta: dict, 
         "genre": genre,
         "year": year,
         "edition": edition,
+        **({"creator": meta["creator"]} if meta.get("creator") else {}),
         "status": "generated",
         "created_at": time.time(),
         "imported": True,
@@ -2042,7 +2047,7 @@ def _download_txt(session: dict, include_vocals: bool, include_instrumental: boo
     # A downloaded video that stays behind isn't named; a file name the user typed is theirs
     return format_for_download(content, include_vocals, include_instrumental,
                                include_video=include_video or not _video_file(session),
-                               audio_ext=audio_ext(audio_format))
+                               audio_ext=audio_ext(audio_format), app_version=app_version())
 
 
 def _attachment_header(name: str) -> str:
@@ -2206,7 +2211,7 @@ async def export_to_file(session_id: str, request: Request):
             if stored is None:
                 raise HTTPException(status_code=404, detail="File not found on disk")
             return export_file(str(body.get("path") or ""),
-                               format_for_usdb(stored, _video_id(session.get("youtube_url") or "")).encode("utf-8"))
+                               format_for_usdb(stored, _video_id(session.get("youtube_url") or ""), app_version()).encode("utf-8"))
         files, temps = _export_files(session, {k: bool(v) for k, v in (body.get("include") or {}).items()},
                                      str(body.get("audio_format") or "mp3"))
         try:
@@ -6000,7 +6005,7 @@ async def download_file(
         stored = _stored_txt(session)
         if stored is None:
             raise HTTPException(status_code=404, detail="File not found on disk")
-        content = format_for_usdb(stored, _video_id(session.get("youtube_url") or ""))
+        content = format_for_usdb(stored, _video_id(session.get("youtube_url") or ""), app_version())
         return Response(content=content, media_type="text/plain",
                         headers={"Content-Disposition": _attachment_header(f"{_song_base(session)} [USDB].txt")})
 
@@ -6076,7 +6081,7 @@ def _remove_header(content: str, key: str) -> str:
 
 
 def _update_txt_asset_headers(session: dict) -> None:
-    """Inject/update or remove MP3, VOCALS, INSTRUMENTAL, COVER, BACKGROUND, VIDEO, VIDEOGAP, YOUTUBE in the session's .txt file."""
+    """Inject/update or remove MP3, VOCALS, INSTRUMENTAL, COVER, BACKGROUND, VIDEO, VIDEOGAP, YOUTUBE, USCT in the session's .txt file."""
     result = session.get("result")
     if not result:
         return
@@ -6182,6 +6187,12 @@ def _update_txt_asset_headers(session: dict) -> None:
             log_step("TXT-HEADERS", f"Set #INSTRUMENTAL to {instrumental_header}")
         else:
             content = _remove_header(content, "INSTRUMENTAL")
+
+        # The app version that last saved the song: added to an older song when it is opened, newer after an update
+        usct = usct_value(content, app_version())
+        if usct and usct != usct_header(content):
+            content = _set_header(content, "USCT", usct)
+            log_step("TXT-HEADERS", f"Set #USCT to {usct}")
 
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)

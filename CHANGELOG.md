@@ -17,6 +17,9 @@ All notable changes to Ultrastar Creator Tool. Newest first.
 ### 🔧 Improved
 - **Lyrics from the vocals come in song lines**: Whisper's text had very long lines (up to 47 words). A new line now
   starts where the singer pauses, and lines of more than 10 words are split
+- **Your name as creator**: a new song's Creator field is empty instead of "Ultrastar Creator Tool". The name you type
+  there (Edit Song, in the export step) is kept and filled in for your next songs, also for imported songs without a
+  creator. An imported song that has one keeps it
 
 ### 🐛 Fixed
 - **Y selects only the note**: a flag that was selected stayed selected too, so Delete and ←/→ went to the flag
