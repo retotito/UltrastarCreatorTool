@@ -10702,16 +10702,18 @@
       </div>
       <div class="speed-controls" class:tool-hidden={!showSpeed}>
         <span class="speed-label">Speed</span>
-        {#each [0.25, 0.5, 0.75, 1.0] as rate}
-          <button
-            class="tool-btn sm"
-            class:active={playbackRate === rate}
-            on:click={() => setPlaybackRate(rate)}
-          >{rate}x</button>
-        {/each}
+        <div class="segmented">
+          {#each [0.25, 0.5, 0.75, 1.0] as rate}
+            <button
+              class="tool-btn sm"
+              class:active={playbackRate === rate}
+              on:click={() => setPlaybackRate(rate)}
+            >{rate}x</button>
+          {/each}
+        </div>
       </div>
       <div id="audio-source-wrapper">
-        <div class="audio-source-toggle" title="Audio source">
+        <div class="audio-source-toggle segmented" title="Audio source">
           <button class="tool-btn sm" class:active={audioSource === 'vocals'} class:disabled-audio={!hasVocalsAudio || segRecAudioSwitchLocked} disabled={segRecAudioSwitchLocked} on:click={() => { if (segRecAudioSwitchLocked) return; hasVocalsAudio ? switchAudioSource('vocals') : handleMissingAudio('vocals'); }} title={segRecAudioSwitchLocked ? 'Disabled while recording is active' : hasVocalsAudio ? 'Original vocals (unedited)' : 'No vocals — go to Step 1'}>Vocals 🎤</button>
           <button class="tool-btn sm" class:active={audioSource === 'edited'} class:disabled-audio={!hasVocalsAudio || (!cleanedAudioAvailable && segRecPatched.size === 0) || segRecAudioSwitchLocked} disabled={segRecAudioSwitchLocked} on:click={() => { if (segRecAudioSwitchLocked) return; if (!hasVocalsAudio) { handleMissingAudio('vocals'); return; } if (!cleanedAudioAvailable && segRecPatched.size === 0) return; switchAudioSource('edited'); }} title={segRecAudioSwitchLocked ? 'Disabled while recording is active' : cleanedAudioAvailable || segRecPatched.size > 0 ? (segRecPatched.size > 0 ? 'Edited vocals (with spliced recordings)' : 'Cleaned vocals (muted cleanup regions)') : 'No edits yet — add cleanup segments first'}>Edited 🎙</button>
           <button class="tool-btn sm" class:active={audioSource === 'original'} class:disabled-audio={!hasOriginalAudio || segRecAudioSwitchLocked} disabled={segRecAudioSwitchLocked} on:click={() => { if (segRecAudioSwitchLocked) return; hasOriginalAudio ? switchAudioSource('original') : handleMissingAudio('original'); }} title={segRecAudioSwitchLocked ? 'Disabled while recording is active' : hasOriginalAudio ? 'Full mix' : 'No full mix — go to Step 1 to upload'}>Full Mix 🎵</button>
@@ -12557,6 +12559,36 @@
     border-radius: 6px;
   }
   #vocal_trace-controls-wrapper > *, #mic-controls-wrapper > * { flex-shrink: 0; }
+  /* The pitch line: a group like Mic and Vocal, tinted like its cyan dots */
+  #pitch-line-controls-wrapper {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: max-content;
+    background: rgba(79, 195, 247, 0.08);
+    border: 1px solid rgba(79, 195, 247, 0.35);
+    border-radius: 6px;
+  }
+  #pitch-line-controls-wrapper > * { flex-shrink: 0; }
+  #pitch-line-controls-wrapper:has(> :nth-child(2)) { padding-right: 6px; }
+
+  /* The song's timing (BPM, Tap, GAP, START, END): one neutral frame */
+  #BPM-controls-wrapper {
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid #3a4150;
+    border-radius: 6px;
+    padding: 2px 6px 2px 0;
+  }
+  #BPM-controls-wrapper .bpm-controls { border-left: none; }
+
+  /* One of several (speed, sound): the buttons joined into one strip, the chosen one lit */
+  .segmented { display: inline-flex; align-items: center; }
+  .audio-source-toggle.segmented { gap: 0; }
+  .segmented > .tool-btn { border-radius: 0; margin-left: -1px; position: relative; }
+  .segmented > .tool-btn:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+  .segmented > .tool-btn:last-child { border-radius: 0 4px 4px 0; }
+  .segmented > .tool-btn.active { z-index: 1; background: rgba(79, 195, 247, 0.18); color: #fff; }
+
   /* room after the last button, but not around a single one */
   #vocal_trace-controls-wrapper:has(> :nth-child(2)), #mic-controls-wrapper:has(> :nth-child(2)) { padding-right: 6px; }
 

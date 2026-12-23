@@ -33,6 +33,8 @@ All notable changes to Ultrastar Creator Tool. Newest first.
 ### 🐛 Fixed
 - **Mic and Vocal tool areas grow with their buttons**: after singing or a vocal trace, the extra buttons no longer
   overlap or stick out of their box. Each group now has a light tint (green for the mic, pink for the vocal trace)
+- **Toolbar groups easier to see**: the Pitch button has a light blue box, BPM, Tap, GAP, START and END sit in one
+  frame, and the Speed and sound buttons (Vocals, Edited, Full Mix) are joined into one strip with the chosen one lit
 - **The pink vocal trace came late where the pitch changes**: about 50 ms (two beats at 600 BPM), because it waited
   for the pitch to settle. It now looks a little ahead in the vocals, so it changes where the singer does. It also fills
   each note from its start to its end (it often began up to a beat late and ran past the end)
