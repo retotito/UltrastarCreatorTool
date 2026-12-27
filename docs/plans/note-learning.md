@@ -131,9 +131,10 @@ Each step is checked before the next one starts.
 
 1. **Recording.** Built 2026-12-23 (`services/note_learning.py`, `POST /api/note-learning/{session_id}`,
    `lib/noteLearning.js`): per song `events.jsonl` (start, change, add, remove, listen), `song.json` and `frames.npz`
-   (pitch and loudness every 10 ms). Changes made by tools (Fix, regenerating a part) are recorded as `edit` too,
+   (pitch, loudness and the sound picture every 10 ms). Changes made by tools (Fix, regenerating a part) are recorded as `edit` too,
    like hand changes; undo and redo are marked. BPM and GAP changes are not recorded as note changes.
-   **To add:** the sound picture in `frames.npz`, a time with each scrub position, and the "● Learning" display.
+   Added 2026-12-27: the sound picture, a time with each scrub position, the exact playhead position of each change,
+   and the "● Learning" display with the song's number of corrections.
    Check: editing one song gives one example per changed note, the editor is not slower, nothing outside that folder
    is written.
 2. **Show (B) without learning.** T … T on a note records it as a lesson and shows what was noticed (the change in ms,

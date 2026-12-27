@@ -32,6 +32,7 @@ test('the recorder sends one event per changed note, with what was heard before'
   let notes = [note(1, 0, 4), note(2, 8, 4)];
   const sent = [];
   const rec = createNoteRecorder({ getNotes: () => notes, getGrid: () => grid, getState: () => ({ rate: 0.75, track: 'vocals' }),
+                                   getPlayhead: () => 1.21537, now: () => 5000,
                                    send: events => { sent.push(...events); } });
   rec.start({ songs: 'x' });
   rec.playStarted(1.0); rec.playStopped(1.3);   // notes 1 and 2 heard
@@ -43,8 +44,9 @@ test('the recorder sends one event per changed note, with what was heard before'
   assert.deepEqual(sent.map(e => e.kind), ['start', 'listen', 'change']);
   const change = sent[2];
   assert.deepEqual([change.before.start, change.after.start, change.after.pitch], [1.2, 1.225, 59]);
-  assert.deepEqual(change.heard.scrubs, [1.21, 1.215]);
-  assert.deepEqual(change.heard.played, [{ from: 1, to: 1.3, rate: 0.75, track: 'vocals' }]);
+  assert.deepEqual(change.heard.scrubs, [[1.21, 5000], [1.215, 5000]]);   // where, and when
+  assert.equal(change.playhead, 1.2154);                                  // exact, the note is on the grid
+  assert.deepEqual(change.heard.played, [{ from: 1, to: 1.3, at: 5000, rate: 0.75, track: 'vocals' }]);
   assert.equal(change.prev.id, 1);
   assert.equal(sent[1].notes.length, 2);
 });
@@ -52,8 +54,8 @@ test('the recorder sends one event per changed note, with what was heard before'
 test('a BPM change is no correction; a failed send is kept for the next one', async () => {
   let notes = [note(1, 0, 4)];
   let g = grid, fail = true;
-  const sent = [];
-  const rec = createNoteRecorder({ getNotes: () => notes, getGrid: () => g,
+  const sent = [], status = [];
+  const rec = createNoteRecorder({ getNotes: () => notes, getGrid: () => g, onStatus: s => status.push(s.saved),
                                    send: events => fail ? Promise.reject(new Error('offline')) : sent.push(...events) });
   rec.start();
   notes = [note(1, 0, 4, 62)]; rec.changed('undo'); rec.changed();   // an undo, then markUnsaved
@@ -65,4 +67,5 @@ test('a BPM change is no correction; a failed send is kept for the next one', as
   fail = false;
   await rec.flush();
   assert.deepEqual(sent.map(e => [e.kind, e.source]), [['start', undefined], ['change', 'undo']]);
+  assert.deepEqual(status, [false, true]);
 });

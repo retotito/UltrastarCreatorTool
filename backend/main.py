@@ -419,7 +419,8 @@ async def note_learning_events(session_id: str, request: Request):
     """The editor's recorded note corrections (dev version only, docs/plans/note-learning.md): appended to the song's
     examples. The first time for a song, its details and the curve of its vocals are kept too (in the background)."""
     import threading
-    from services.note_learning import InvalidEvents, append_events, ensure_frames, write_song_info
+    from services.note_learning import (InvalidEvents, append_events, count_corrections, ensure_frames,
+                                        write_song_info)
     _require_this_app(request)
     session = sessions.get(session_id)
     if not session:
@@ -443,7 +444,7 @@ async def note_learning_events(session_id: str, request: Request):
             finally:
                 _note_learning_frames_busy.discard(session_id)
         threading.Thread(target=frames, daemon=True).start()
-    return {"ok": True, "saved": count}
+    return {"ok": True, "saved": count, "corrections": count_corrections(NOTE_LEARNING_DIR, session_id)}
 
 
 @app.get("/api/health")

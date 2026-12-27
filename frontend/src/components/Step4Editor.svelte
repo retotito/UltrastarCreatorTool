@@ -1928,19 +1928,28 @@
   // ── Note learning (dev version only, docs/plans/note-learning.md): every note correction is recorded ──
   const NOTE_LEARNING = import.meta.env.DEV;
   let noteRecorder = null;
+  let sessionIdOfRecorder = null;
+  let noteLearningStatus = null;   // { ok, corrections } after the first batch: the ● Learning display
 
   function startNoteRecorder(id) {
     noteRecorder?.stop();
     noteRecorder = null;
+    noteLearningStatus = null;
     if (!NOTE_LEARNING || !id) return;
+    sessionIdOfRecorder = id;
     noteRecorder = createNoteRecorder({
       getNotes: () => notes,
       getGrid: () => ({ bpm, gapMs }),
       getState: () => ({ rate: playbackRate, track: audioSource }),
+      getPlayhead: () => currentTimeSec,
+      onStatus: ({ saved, reply }) => {
+        if (id !== sessionIdOfRecorder) return;   // the last batch of the song before
+        noteLearningStatus = { ok: saved, corrections: reply?.corrections ?? noteLearningStatus?.corrections ?? 0 };
+      },
       send: events => fetch(`${API_BASE}/note-learning/${id}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
         body: JSON.stringify({ events }),
-      }).then(res => { if (!res.ok) throw new Error(`note learning: ${res.status}`); }),
+      }).then(res => { if (!res.ok) throw new Error(`note learning: ${res.status}`); return res.json(); }),
     });
     noteRecorder.start();
   }
@@ -10809,6 +10818,12 @@
           </button>
         {/if}
       </div>
+      {#if NOTE_LEARNING && noteLearningStatus}
+        <span class="note-learning" class:failed={!noteLearningStatus.ok}
+          title={noteLearningStatus.ok ? 'Dev version: your note corrections in this song are recorded for the note model' : 'The backend did not save the last corrections. They are kept and sent again with the next one'}>
+          ● {noteLearningStatus.ok ? 'Learning' : 'Not saved'}: {noteLearningStatus.corrections} {noteLearningStatus.corrections === 1 ? 'correction' : 'corrections'}
+        </span>
+      {/if}
       <div id="metronome-wrapper" class:tool-hidden={!showMetronome}>
         <button class="tool-btn" class:active={metronomeEnabled} on:click={() => { console.log('[UI] toggleMetronome'); toggleMetronome(); }} title="Toggle Metronome click on each beat (0)">
           <span>Metronome</span><span style="padding-left: 4px">{metronomeEnabled ? ' 🔈' : ' 🔇'}</span>
@@ -12655,6 +12670,9 @@
   #BPM-controls-wrapper .bpm-controls { border-left: none; }
 
   /* One of several (speed, sound): the buttons joined into one strip, the chosen one lit */
+  .note-learning { font-size: 0.75rem; color: #81c784; white-space: nowrap; align-self: center; }
+  .note-learning.failed { color: #ffb74d; }
+
   .segmented { display: inline-flex; align-items: center; }
   .audio-source-toggle.segmented { gap: 0; }
   .segmented > .tool-btn { border-radius: 0; margin-left: -1px; position: relative; }

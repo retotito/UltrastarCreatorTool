@@ -3,12 +3,12 @@
 // The editor calls `changed()` after every edit. A short moment later the recorder compares the notes with how they
 // were before, in seconds (a BPM or GAP change moves beats, not notes), and sends one event per changed, added or
 // removed note, with the notes around it and what was listened to since the last change: played ranges with their
-// speed, and scrub positions. `played()` on pause also sends the notes that were listened to (left unchanged, they
+// speed, and scrub positions with their times (lingering shows where was listened carefully). `played()` on pause also sends the notes that were listened to (left unchanged, they
 // are examples of "nothing to change").
 
 const DEBOUNCE_MS = 400;
 const SEND_EVERY_MS = 3000;
-const MAX_SCRUBS = 300;          // scrub positions kept between two changes
+const MAX_SCRUBS = 1000;         // scrub positions kept between two changes
 const TIME_EPSILON = 0.0005;     // s: smaller differences are rounding, not a change
 const MAX_WAITING = 5000;        // events kept while the backend can't be reached
 
@@ -58,15 +58,18 @@ export function neighbours(list, note) {
 
 /**
  * The recorder. `getNotes()` and `getGrid()` give the editor's notes and { bpm, gapMs } now; `getState()` what else
- * matters ({ rate, track }); `send(events)` delivers a batch (returns a promise).
+ * matters ({ rate, track }); `getPlayhead()` the playhead's exact time, before rounding to the grid; `send(events)`
+ * delivers a batch (returns a promise). `onStatus({ saved, reply })` follows every batch: whether it was saved, and what
+ * `send` resolved to.
  */
-export function createNoteRecorder({ getNotes, getGrid, getState = () => ({}), send, now = () => Date.now() }) {
+export function createNoteRecorder({ getNotes, getGrid, getState = () => ({}), getPlayhead = () => null, send, onStatus = () => {}, now = () => Date.now() }) {
   let baseline = [];
   let queue = [];
   let listening = { played: [], scrubs: [] };
   let playFrom = null;
   let debounce = null;
   let pendingSource = 'edit';
+  let pendingPlayhead = null;
   let sender = null;
   let batch = 0;
 
@@ -92,7 +95,7 @@ export function createNoteRecorder({ getNotes, getGrid, getState = () => ({}), s
     const state = getState();
     enqueue(changes.map(c => {
       const note = c.after || c.before;
-      return { ...c, source, batch, at: now(), grid: getGrid(), ...state,
+      return { ...c, source, batch, at: now(), playhead: pendingPlayhead, grid: getGrid(), ...state,
                ...neighbours(current, note), heard };
     }));
   }
@@ -117,6 +120,7 @@ export function createNoteRecorder({ getNotes, getGrid, getState = () => ({}), s
       if (debounce) clearTimeout(debounce);
       else pendingSource = 'edit';
       if (source !== 'edit') pendingSource = source;   // an undo stays an undo when markUnsaved follows
+      pendingPlayhead = round(getPlayhead());
       debounce = setTimeout(() => compare(pendingSource), DEBOUNCE_MS);
     },
     playStarted(timeSec) { playFrom = timeSec; },
@@ -127,14 +131,15 @@ export function createNoteRecorder({ getNotes, getGrid, getState = () => ({}), s
       playFrom = null;
       if (to - from < 0.05) return;
       const state = getState();
-      listening.played.push({ from: round(from, 3), to: round(to, 3), ...state });
+      listening.played.push({ from: round(from, 3), to: round(to, 3), at: now(), ...state });
       const heard = snapshot().filter(n => n.type !== 'break' && n.end > from && n.start < to);
       if (heard.length) enqueue([{ kind: 'listen', at: now(), from: round(from, 3), to: round(to, 3), ...state, notes: heard }]);
     },
+    /** One scrub position, kept as [position in the song (s), when (ms)]. */
     scrubbed(timeSec) {
       const scrubs = listening.scrubs;
       if (scrubs.length >= MAX_SCRUBS) scrubs.shift();
-      scrubs.push(round(timeSec, 3));
+      scrubs.push([round(timeSec, 3), now()]);
     },
     /** Send what is waiting; also when the window closes. */
     flush() { return flush(); },
@@ -149,6 +154,11 @@ export function createNoteRecorder({ getNotes, getGrid, getState = () => ({}), s
     if (!queue.length) return Promise.resolve();
     const events = queue;
     queue = [];
-    return Promise.resolve(send(events)).catch(() => { queue = events.concat(queue).slice(-MAX_WAITING); });
+    return Promise.resolve(send(events)).then(
+      reply => { onStatus({ saved: true, reply }); },
+      () => {
+        queue = events.concat(queue).slice(-MAX_WAITING);
+        onStatus({ saved: false });
+      });
   }
 }
