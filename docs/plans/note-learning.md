@@ -143,7 +143,7 @@ it over, or the note is corrected as usual and T ends the lesson; Esc stops. It 
 shows the score of its first tries (one beat beside counts). Below 600 BPM, T offers to double the BPM. Notes corrected
 without T are lessons that count half.
 
-- **The model** scores every moment (10 ms apart, up to 350 ms away) by what is heard there and how far it moves the
+- **The model** scores every moment (10 ms apart, up to 350 ms away, for an end up to 900 ms earlier) by what is heard there and how far it moves the
   note. The weights start as a fixed rule (on the vowel) and are fitted to the lessons of all songs, staying near the rule
   while there are few. Learning takes milliseconds, so nothing is stored but the recordings.
 - **First measurement:** 16 notes of one song, corrected without T, each tried by a model that learned from the other 15.
@@ -152,9 +152,14 @@ without T are lessons that count half.
 - **Corrected before T:** such a note teaches from where the pipeline had it to the final answer, and doesn't count in the
   score. Measured again with 51 notes of that song (each tried by a model that learned from the others): start 33 of 51
   (untouched 20), end 28 of 49 (untouched 21).
-- **Pitch:** proposed from the semitone sung most between its start and end, with a fixed rule (learning from lessons that
-  nearly all keep the pitch only taught it never to move one). On 61 taught notes it leaves 51 right pitches alone and
-  finds about 50 again after they were moved by 1 to 12 semitones.
+- **Second song** (2026-12-28, another singer, French, 42 notes), tried by a model that knew only the first song: start 33
+  of 42 (untouched 20), end 30 of 41 (untouched 19). The style carries over to another voice and language.
+- **Ends of long notes:** the maintainer ends a note where the voice begins to fade (3–5 dB quieter than at its start), up
+  to 0.6 s before the pipeline's end. Added: how long the note has been fading, how long it sounds different from its
+  beginning, and a reach of 0.9 s. With it, the second song's ends are 37 of 41, still knowing only the first song. The
+  other way round (knowing only the 42 French notes) it cuts too much: 30 of 80, untouched 32.
+- **Pitch:** what is sung, when that is very clear and lasts at least 60 ms, else the pitch the pipeline gave the note. On
+  the 124 notes the pipeline's pitch was right 114 times, the pitch curve alone only 86 times; the combination 113.
 - **Still missing** from the steps below: R (try again), playing its try, the repeat try after showing, and the
   summary of where was listened.
 

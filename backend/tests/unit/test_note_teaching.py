@@ -53,6 +53,19 @@ def test_it_learns_the_maintainers_way():
     assert model.propose(sound, before[22])["start"]["time"] == pytest.approx(SUNG[22][0], abs=0.021)
 
 
+def test_taught_it_cuts_a_long_fading_end_where_the_fading_begins():
+    held = [(1 + 1.5 * i, 2 + 1.5 * i) for i in range(18)]
+    frames = song(held)
+    for start, _ in held:                                             # sung for 0.3 s, then 0.7 s of echo
+        a = round(start * 100)
+        frames["loudness_db"][a + 30:a + 100] = np.linspace(-15, -35, 70)
+    sound = Sound(frames)
+    lessons = [{"before": note(i, s, e), "after": note(i, s, s + 0.36), "weight": 1.0} for i, (s, e) in enumerate(held)]
+    model = NoteModel.learn([examples_of(sound, l) for l in lessons[:15]])
+    end = model.propose(sound, note(17, *held[17]))["end"]["time"]   # 640 ms earlier
+    assert end == pytest.approx(held[17][0] + 0.36, abs=0.06)
+
+
 def test_a_proposal_stays_between_the_notes_beside_it():
     sound = Sound(song(SUNG))
     p = NoteModel().propose(sound, note(2, 1.1, 1.2), prev=note(1, 0.8, 1.08), next=note(3, 1.22, 1.4))
@@ -64,6 +77,10 @@ def test_it_finds_the_sung_pitch_and_leaves_a_right_one():
     pitch = lambda **n: NoteModel().propose(sound, {**note(1, 1.0, 1.3), **n}).get("pitch")
     assert [pitch(pitch=p)["pitch"] for p in (57, 58, 54, 62, 45, 69)] == [57] * 6
     assert pitch(pitch=60, type="rap") is None
+    # Too short to tell: back to where the pipeline had it, or left alone
+    short = {**note(1, 1.0, 1.04), "pitch": 60}
+    find = lambda n: NoteModel().best_pitch(sound, n, 1.0, 1.04)["pitch"]
+    assert (find({**short, "original": {"pitch": 58}}), find(short), find({**short, "pitch": 57})) == (58, 60, 57)
     assert NoteModel().best_pitch(sound, note(1, 0.5, 0.6), 0.5, 0.6) is None    # nothing is sung there
 
 

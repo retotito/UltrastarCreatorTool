@@ -15,24 +15,27 @@ from typing import Optional
 import numpy as np
 
 HOP_SEC = 0.01
-BEFORE_SEC, AFTER_SEC = 0.35, 0.35      # how far a start or end can be moved
+REACH_SEC = {"start": (0.35, 0.35), "end": (0.9, 0.35)}   # how far earlier and later each can be moved
+FADE_DB = 3.0                           # a note fades from here on, against its own loudness
 MIN_LENGTH_SEC = 0.03
 SPAN = 4                                # steps (40 ms) looked at on each side of a candidate
-FIT_STRENGTH = 3.0                      # how strongly the weights are held at the rule
+FIT_STRENGTH = 1.0                      # how strongly the weights are held at the rule
 SILENT_WEIGHT = 0.5                     # a correction recorded without T counts half
 
 FEATURES = ("earlier", "later", "far", "louder", "softer", "vowel_after", "vowel_before", "to_vowel", "from_vowel",
-            "voiced_after", "voiced_before", "sound_change", "loud_after", "loud_before", "short", "long")
+            "voiced_after", "voiced_before", "sound_change", "loud_after", "loud_before", "short", "long",
+            "fading", "other_sound")
 _START = dict(earlier=-1.2, later=-0.8, far=-0.5, louder=0.8, to_vowel=0.8, vowel_after=0.5, voiced_after=0.8,
               sound_change=0.5, loud_after=0.5)
 _END = dict(earlier=-0.8, later=-1.2, far=-0.5, softer=0.8, from_vowel=0.8, vowel_before=0.5, voiced_before=0.8,
-            sound_change=0.5, loud_before=0.5)
+            sound_change=0.5, loud_before=0.5, fading=-1.0, other_sound=-0.5)
 START_RULE = np.array([_START.get(name, 0.0) for name in FEATURES])
 END_RULE = np.array([_END.get(name, 0.0) for name in FEATURES])
 
 PITCH_REACH = 12                        # semitones up and down
 PITCH_FEATURES = ("sung", "sung_middle", "sung_octave", "stays", "far")
 PITCH_RULE = np.array([5.0, 5.0, 1.0, 1.0, -0.3])
+PITCH_SURE, PITCH_SUNG_SEC = 0.95, 0.06      # what is heard counts from here on; else the pipeline's pitch
 
 
 class Sound:
@@ -48,10 +51,14 @@ class Sound:
         self.vowel = np.clip((mel[:, 3:25].mean(1) - mel[:, 45:].mean(1)) / 20, -2, 2)   # low against high: a vowel is > 0
         self.shape = mel - mel.mean(1, keepdims=True)                                    # the colour, without loudness
         self.steps = len(mel)
+        self._sums = {}
 
     def window(self, curve: np.ndarray, first: np.ndarray, last: np.ndarray) -> np.ndarray:
         """Mean of `curve` over the steps first..last-1, for each pair."""
-        total = np.concatenate([np.zeros((1,) + curve.shape[1:]), np.cumsum(curve, axis=0, dtype=np.float64)])
+        if id(curve) not in self._sums:      # one running sum per curve: a song's curves never change
+            self._sums[id(curve)] = np.concatenate([np.zeros((1,) + curve.shape[1:]),
+                                                    np.cumsum(curve, axis=0, dtype=np.float64)])
+        total = self._sums[id(curve)]
         first, last = np.clip(first, 0, self.steps), np.clip(last, 0, self.steps)
         width = np.maximum(last - first, 1).reshape((-1,) + (1,) * (curve.ndim - 1))
         return (total[last] - total[first]) / width
@@ -59,7 +66,8 @@ class Sound:
 
 def candidates(sound: Sound, now: float, other: float, side: str, limits=(None, None)) -> np.ndarray:
     """The moments (s) a start or end now at `now` can move to: not past the note's `other` end or the notes beside."""
-    k = np.arange(-round(BEFORE_SEC / HOP_SEC), round(AFTER_SEC / HOP_SEC) + 1)
+    back, forth = REACH_SEC[side]
+    k = np.arange(-round(back / HOP_SEC), round(forth / HOP_SEC) + 1)
     times = now + k * HOP_SEC
     keep = (times >= 0) & (times <= sound.steps * HOP_SEC)
     keep &= times <= other - MIN_LENGTH_SEC if side == "start" else times >= other + MIN_LENGTH_SEC
@@ -71,12 +79,28 @@ def candidates(sound: Sound, now: float, other: float, side: str, limits=(None, 
     return times[keep] if keep.any() else np.array([now])
 
 
-def features(sound: Sound, times: np.ndarray, now: float, other: float) -> np.ndarray:
+def _inside(sound: Sound, start: float, at: np.ndarray) -> tuple:
+    """How much of a note from `start` to each step of `at` is no longer the note itself: the time (in 0.1 s) it has
+    been fading, weighted by how far, and the time it sounds different from its beginning."""
+    first = int(round(start / HOP_SEC))
+    last = max(int(at.max()), first + 1)
+    loud, shape = sound.loud[first:last], sound.shape[first:last]
+    if not len(loud):
+        return np.zeros(len(at)), np.zeros(len(at))
+    fade = np.clip((np.percentile(loud[:20], 80) - FADE_DB - loud) / 5, 0, 2)
+    other = np.clip(np.abs(shape - shape[2:10].mean(0) if len(shape) > 2 else shape * 0).mean(1) / 5 - 1, 0, 2)
+    upto = np.clip(at - first, 0, len(loud))
+    return tuple(np.concatenate([[0], np.cumsum(c)])[upto] / 10 for c in (fade, other))
+
+
+def features(sound: Sound, times: np.ndarray, now: float, other: float, side: str) -> np.ndarray:
     """What the score is made of, per candidate moment: (moments, FEATURES)."""
     at = np.round(times / HOP_SEC).astype(int)
     before, after = (at - SPAN, at), (at, at + SPAN)
     mean = lambda curve, span: sound.window(curve, *span)
-    level = float(np.max(sound.loud[max(0, at.min() - 5):at.max() + 6], initial=-60))
+    near = int(round(now / HOP_SEC))
+    level = float(np.max(sound.loud[max(0, near - 40):near + 41], initial=-60))
+    fading, other_sound = _inside(sound, other, at) if side == "end" else (np.zeros(len(at)), np.zeros(len(at)))
     move = (times - now) / 0.1
     loud = [np.clip((mean(sound.loud, s) - level) / 10, -3, 0) for s in (before, after)]
     vowel = [mean(sound.vowel, s) for s in (before, after)]
@@ -84,10 +108,11 @@ def features(sound: Sound, times: np.ndarray, now: float, other: float) -> np.nd
     change = np.abs(mean(sound.shape, after) - mean(sound.shape, before)).mean(1) / 5
     length = np.log2(np.maximum(np.abs(other - times), MIN_LENGTH_SEC) / 0.12)
     return np.stack([
-        np.maximum(-move, 0), np.maximum(move, 0), np.abs(move) ** 2 / 4,
+        np.maximum(-move, 0), np.maximum(move, 0), np.minimum(np.abs(move) ** 2 / 4, 2 + np.abs(move) / 4),
         np.maximum(loud[1] - loud[0], 0), np.maximum(loud[0] - loud[1], 0), vowel[1], vowel[0],
         np.maximum(vowel[1] - vowel[0], 0), np.maximum(vowel[0] - vowel[1], 0), voiced[1], voiced[0], change,
-        loud[1], loud[0], np.maximum(-length, 0), np.maximum(length, 0)], axis=1)
+        loud[1], loud[0], np.maximum(-length, 0), np.maximum(length, 0),
+        fading, other_sound], axis=1)
 
 
 def pitch_features(sound: Sound, start: float, end: float, now: int) -> tuple:
@@ -123,26 +148,43 @@ def fit(rule: np.ndarray, examples: list, strength: float = FIT_STRENGTH, steps:
     if not examples:
         return rule.copy()
 
-    def cost(w):
-        return strength / 2 * ((w - rule) ** 2).sum() - sum(
-            c * (y @ np.log(np.maximum(chances(x, w), 1e-12))) for x, y, c in examples)
+    # All examples in one table, filled up with moments that can't be chosen
+    longest = max(len(y) for _, y, _ in examples)
+    x = np.zeros((len(examples), longest, len(rule)))
+    y = np.zeros((len(examples), longest))
+    out = np.full((len(examples), longest), -np.inf)
+    counts = np.array([c for _, _, c in examples], dtype=float)
+    for i, (features_i, answer, _) in enumerate(examples):
+        x[i, :len(answer)], y[i, :len(answer)], out[i, :len(answer)] = features_i, answer, 0.0
+    wanted = counts @ np.einsum("nm,nmf->nf", y, x)
+
+    def chances_of(w):
+        points = x @ w + out
+        top = points.max(1, keepdims=True)
+        p = np.exp(points - top)
+        total = p.sum(1, keepdims=True)
+        return p / total, (top + np.log(total))[:, 0]
+
+    def cost(w, norm):
+        return strength / 2 * ((w - rule) ** 2).sum() + counts @ norm - wanted @ w
 
     w = rule.copy()
-    current = cost(w)
+    p, norm = chances_of(w)
+    current = cost(w, norm)
     for _ in range(steps):
-        gradient = strength * (w - rule)
-        curvature = strength * np.eye(len(w))
-        for x, y, c in examples:
-            p = chances(x, w)
-            mean = p @ x
-            gradient += c * (mean - y @ x)
-            curvature += c * ((x * p[:, None]).T @ x - np.outer(mean, mean))
+        mean = np.einsum("nm,nmf->nf", p, x)
+        gradient = strength * (w - rule) + counts @ mean - wanted
+        flat = (x * np.sqrt(p * counts[:, None])[:, :, None]).reshape(-1, len(rule))
+        curvature = strength * np.eye(len(rule)) + flat.T @ flat - (mean * counts[:, None]).T @ mean
         step = np.linalg.solve(curvature, gradient)
         size = 1.0
-        while size > 1e-3 and cost(w - size * step) > current:
+        p, norm = chances_of(w - step)
+        after = cost(w - step, norm)
+        while after > current and size > 1e-3:
             size /= 2
+            p, norm = chances_of(w - size * step)
+            after = cost(w - size * step, norm)
         w = w - size * step
-        after = cost(w)
         if current - after < 1e-6:
             break
         current = after
@@ -240,7 +282,7 @@ def examples_of(sound: Sound, lesson: dict) -> dict:
         times = candidates(sound, before[side], other, side, _limits(before, beside, side))
         curve = answer_curve(times, after[side])
         if curve is not None:
-            out[side] = (features(sound, times, before[side], other), curve, lesson["weight"])
+            out[side] = (features(sound, times, before[side], other, side), curve, lesson["weight"])
     return out
 
 
@@ -248,7 +290,7 @@ REASONS = {
     "start": {"to_vowel": "the vowel begins there", "vowel_after": "the vowel begins there",
               "louder": "the voice comes in there", "loud_after": "the voice comes in there",
               "voiced_after": "the singing begins there", "sound_change": "the sound changes there"},
-    "end": {"from_vowel": "the vowel ends there", "vowel_before": "the vowel ends there",
+    "end": {"fading": "the voice fades from there", "other_sound": "the vowel ends there", "from_vowel": "the vowel ends there", "vowel_before": "the vowel ends there",
             "softer": "the voice gets quieter there", "loud_before": "the voice gets quieter there",
             "voiced_before": "the singing stops there", "sound_change": "the sound changes there"},
 }
@@ -269,7 +311,7 @@ class NoteModel:
 
     def _best(self, sound, note, other, side, beside):
         times = candidates(sound, note[side], other, side, _limits(note, beside, side))
-        x = features(sound, times, note[side], other)
+        x = features(sound, times, note[side], other, side)
         p = chances(x, self.weights[side])
         best = int(np.argmax(p))
         stay = int(np.argmin(np.abs(times - note[side])))
@@ -291,14 +333,21 @@ class NoteModel:
         return {"start": start, "end": end, **({"pitch": pitch} if pitch else {})}
 
     def best_pitch(self, sound: Sound, note: dict, start: float, end: float) -> Optional[dict]:
+        """What is sung, when that is very clear and long enough to tell; else the pitch the pipeline gave the note
+        (right in 9 of 10 taught notes, more often than the pitch curve alone)."""
         if not _has_pitch(note):
             return None
-        pitches, x = pitch_features(sound, start, end, int(note["pitch"]))
+        now = int(note["pitch"])
+        pitches, x = pitch_features(sound, start, end, now)
         if x is None:
             return None
         p = chances(x, PITCH_RULE)
         best = int(np.argmax(p))
-        return {"pitch": int(pitches[best]), "sure": round(float(p[best]), 2), "reason": "that's what is sung there"}
+        heard, sure = int(pitches[best]), round(float(p[best]), 2)
+        if heard == now or (sure >= PITCH_SURE and end - start >= PITCH_SUNG_SEC):
+            return {"pitch": heard, "sure": sure, "reason": "that's what is sung there"}
+        first = (note.get("original") or {}).get("pitch")
+        return {"pitch": now if first is None else int(first), "sure": 0.5, "reason": "that's where the app had it"}
 
 
 def read_events(path: str) -> list:
