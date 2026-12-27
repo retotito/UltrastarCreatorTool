@@ -412,6 +412,35 @@ async def client_log(request: Request):
 
 NOTE_LEARNING_DIR = os.path.join(_DATA_DIR, "training_data", "note_learning")   # never in git (.gitignore)
 _note_learning_frames_busy: set = set()
+_note_teacher = None
+
+
+def _teacher():
+    """The note model over the recordings (services/note_teaching.py)."""
+    global _note_teacher
+    from services.note_teaching import Teacher
+    if _note_teacher is None or _note_teacher.folder != NOTE_LEARNING_DIR:
+        _note_teacher = Teacher(NOTE_LEARNING_DIR)
+    return _note_teacher
+
+
+@app.post("/api/note-learning/{session_id}/propose")
+async def note_learning_propose(session_id: str, request: Request):
+    """Where the note model would put a note ({note, prev, next} as recorded): start and end, how sure, and why."""
+    from services.note_learning import InvalidEvents, song_folder
+    _require_this_app(request)
+    body = await request.json()
+    try:
+        song_folder(NOTE_LEARNING_DIR, session_id)
+        note = body["note"]
+        if not 0 <= float(note["start"]) < float(note["end"]):
+            raise ValueError
+        proposal = _teacher().propose(session_id, note, body.get("prev"), body.get("next"))
+    except (InvalidEvents, KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Not a note")
+    if proposal is None:
+        raise HTTPException(status_code=409, detail="The song's vocals are still being read")
+    return proposal
 
 
 @app.post("/api/note-learning/{session_id}")
@@ -444,7 +473,8 @@ async def note_learning_events(session_id: str, request: Request):
             finally:
                 _note_learning_frames_busy.discard(session_id)
         threading.Thread(target=frames, daemon=True).start()
-    return {"ok": True, "saved": count, "corrections": count_corrections(NOTE_LEARNING_DIR, session_id)}
+    return {"ok": True, "saved": count, "corrections": count_corrections(NOTE_LEARNING_DIR, session_id),
+            "teaching": _teacher().status()}
 
 
 @app.get("/api/health")

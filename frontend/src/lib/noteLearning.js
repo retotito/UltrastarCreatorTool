@@ -141,6 +141,12 @@ export function createNoteRecorder({ getNotes, getGrid, getState = () => ({}), g
       if (scrubs.length >= MAX_SCRUBS) scrubs.shift();
       scrubs.push([round(timeSec, 3), now()]);
     },
+    /** A note taught with T: the event is sent at once, after the changes made during the lesson. */
+    lesson(event) {
+      this.settle();
+      enqueue([{ kind: 'lesson', at: now(), grid: getGrid(), ...getState(), ...event }]);
+      return flush();
+    },
     /** Send what is waiting; also when the window closes. */
     flush() { return flush(); },
     stop() {

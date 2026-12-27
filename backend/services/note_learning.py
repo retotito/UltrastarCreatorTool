@@ -15,7 +15,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
-EVENT_KINDS = ("start", "change", "add", "remove", "listen")
+EVENT_KINDS = ("start", "change", "add", "remove", "listen", "lesson")
 MAX_EVENTS = 1000              # per request
 MAX_EVENT_BYTES = 50_000       # one event as JSON
 FRAME_HOP_SEC = 0.01

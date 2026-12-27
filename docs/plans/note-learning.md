@@ -137,6 +137,27 @@ Each step is checked before the next one starts.
    and the "● Learning" display with the song's number of corrections.
    Check: editing one song gives one example per changed note, the editor is not slower, nothing outside that folder
    is written.
+**A small version of steps 2–4 was built first** (2026-12-27; `services/note_teaching.py`, `lib/noteTeaching.js`), so
+that the model answers from the first note on: T shows its try for start and end as a ghost, with the reason; Enter takes
+it over, or the note is corrected as usual and T ends the lesson; Esc stops. It learns after every answer, and the toolbar
+shows the score of its first tries (one beat beside counts). Below 600 BPM, T offers to double the BPM. Notes corrected
+without T are lessons that count half.
+
+- **The model** scores every moment (10 ms apart, up to 350 ms away) by what is heard there and how far it moves the
+  note. The weights start as a fixed rule (on the vowel) and are fitted to the lessons of all songs, staying near the rule
+  while there are few. Learning takes milliseconds, so nothing is stored but the recordings.
+- **First measurement:** 16 notes of one song, corrected without T, each tried by a model that learned from the other 15.
+  Right or one beat beside (650 BPM): start 11 of 16 (fixed rule 10, untouched notes 5), end 5 of 15 (rule 3, untouched
+  2). Too few notes, from one song, to say more than "starts look promising, ends are still weak".
+- **Corrected before T:** such a note teaches from where the pipeline had it to the final answer, and doesn't count in the
+  score. Measured again with 51 notes of that song (each tried by a model that learned from the others): start 33 of 51
+  (untouched 20), end 28 of 49 (untouched 21).
+- **Pitch:** proposed from the semitone sung most between its start and end, with a fixed rule (learning from lessons that
+  nearly all keep the pitch only taught it never to move one). On 61 taught notes it leaves 51 right pitches alone and
+  finds about 50 again after they were moved by 1 to 12 semitones.
+- **Still missing** from the steps below: R (try again), playing its try, the repeat try after showing, and the
+  summary of where was listened.
+
 2. **Show (B) without learning.** T … T on a note records it as a lesson and shows what was noticed (the change in ms,
    where was listened most). Check: the summary matches what the maintainer did, on a few notes.
 3. **Try (A) with the starting proposal.** T shows the pipeline + vowel measure proposal as a ghost; Enter, R, T and

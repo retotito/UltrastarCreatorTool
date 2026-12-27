@@ -22,7 +22,8 @@
   import { songLines, lineAt, fitLine, lyricsAt } from '../lib/lineView.js';
   import { downbeatBeat as downbeatBeatAt, regridNotes, requantize, syncTimings } from '../lib/regrid.js';
   import { medianPitch, groupPitchFrames, mergePlaceholderNotes, trimPlaceholdersAgainstNotes, buildPitchSplitGroups, splitPlaceholderNotesByPitchRuns } from '../lib/pitchUtils.js';
-  import { createNoteRecorder } from '../lib/noteLearning.js';
+  import { createNoteRecorder, neighbours, noteAt } from '../lib/noteLearning.js';
+  import { MIN_BPM, describeProposal, describeResult, proposalOnGrid, scoreText, scoreTip } from '../lib/noteTeaching.js';
   import { createAutoBackup, getStoredIntervalMin, getStoredAutoEnabled } from '../lib/autoBackup.js';
   import BackupModal from './BackupModal.svelte';
 
@@ -1935,6 +1936,7 @@
     noteRecorder?.stop();
     noteRecorder = null;
     noteLearningStatus = null;
+    teach = null;
     if (!NOTE_LEARNING || !id) return;
     sessionIdOfRecorder = id;
     noteRecorder = createNoteRecorder({
@@ -1944,7 +1946,8 @@
       getPlayhead: () => currentTimeSec,
       onStatus: ({ saved, reply }) => {
         if (id !== sessionIdOfRecorder) return;   // the last batch of the song before
-        noteLearningStatus = { ok: saved, corrections: reply?.corrections ?? noteLearningStatus?.corrections ?? 0 };
+        noteLearningStatus = { ok: saved, corrections: reply?.corrections ?? noteLearningStatus?.corrections ?? 0,
+                               teaching: reply?.teaching ?? noteLearningStatus?.teaching ?? null };
       },
       send: events => fetch(`${API_BASE}/note-learning/${id}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
@@ -1952,6 +1955,82 @@
       }).then(res => { if (!res.ok) throw new Error(`note learning: ${res.status}`); return res.json(); }),
     });
     noteRecorder.start();
+  }
+
+  // ── Teaching the note model: T on a note, then Enter (its try is right) or correct the note and T again ──
+  // { noteId, before, prev, next, ids, startedAt, proposal, onGrid, text }; onGrid is null while it is asked
+  let teach = null;
+
+  async function startTeaching() {
+    const note = notes.find(n => n.id === selectedNote && n.type !== 'break');
+    if (!note) { showToast('Click a note first, then T', 2500); return; }
+    if (bpm < MIN_BPM) {
+      let doubled = bpm;
+      while (doubled < MIN_BPM) doubled *= 2;
+      const ok = await showConfirm(`At BPM ${bpm} one beat is ${Math.round(15000 / bpm)} ms: too coarse to teach a note's exact start and end.\n\nChange the BPM to ${doubled}? Every note stays where it is.`, { confirmLabel: `Change to ${doubled}` });
+      if (!ok) return;
+      bpm = doubled;
+      await handleBpmChange(true);
+      showToast(`BPM is ${doubled} now. Click the note and press T`, 3000);
+      return;
+    }
+    noteRecorder?.settle();
+    const grid = { bpm, gapMs };
+    const before = noteAt(note, grid);
+    const beside = neighbours(notes.filter(n => sameSingerAs(n, note.id)).map(n => noteAt(n, grid)), before);
+    const lesson = { noteId: note.id, before, ...beside, ids: new Set(notes.map(n => n.id)), startedAt: Date.now(), onGrid: null, text: 'Listening…' };
+    teach = lesson;
+    draw();
+    try {
+      const res = await fetch(`${API_BASE}/note-learning/${sessionIdOfRecorder}/propose`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: before, ...beside }),
+      });
+      if (teach !== lesson) return;   // stopped meanwhile
+      if (!res.ok) throw new Error(res.status === 409 ? 'The vocals are still being read. Try again in a few seconds' : `The model gave no answer (${res.status})`);
+      const proposal = await res.json();
+      if (teach !== lesson) return;
+      const onGrid = proposalOnGrid(proposal, grid);
+      teach = { ...lesson, proposal, onGrid, text: describeProposal(before, onGrid, proposal) };
+    } catch (err) {
+      if (teach !== lesson) return;
+      teach = null;
+      showToast(err.message, 4000);
+    }
+    draw();
+  }
+
+  /** `answer`: 'right' (Enter: its try is taken over) or 'shown' (T: the note as it is now is the answer). */
+  function finishTeaching(answer) {
+    if (!teach?.onGrid) return;
+    const { noteId, before, prev, next, ids, startedAt, proposal, onGrid } = teach;
+    if (!notes.some(n => n.id === noteId)) { cancelTeaching('The note is gone: nothing learned from it'); return; }
+    if (answer === 'right') {
+      pushUndo();
+      notes = notes.map(n => (n.id === noteId ? { ...n, startBeat: onGrid.startBeat, duration: onGrid.duration, pitch: onGrid.pitch ?? n.pitch } : n));
+      syncRawTimingsFromNotes();
+      markUnsaved();
+      computeTotalBeats();
+    }
+    const grid = { bpm, gapMs };
+    const after = noteAt(notes.find(n => n.id === noteId), grid);
+    const split = notes.some(n => n.type !== 'break' && !ids.has(n.id) && noteAt(n, grid).start > before.start && noteAt(n, grid).start < before.end);
+    noteRecorder?.lesson({
+      answer, before, after, prev, next, split, startedAt,
+      proposal: { start: onGrid.start, end: onGrid.end, pitch: onGrid.pitch, exact: proposal },
+    });
+    teach = null;
+    showToast(answer === 'right' ? 'Learned: its try was right' : `Learned. Its try: ${describeResult(onGrid, after, grid, split)}`, 3500);
+    draw();
+  }
+
+  function cancelTeaching(message = 'Stopped: nothing learned from this note') {
+    if (!teach) return;
+    const { before } = teach;
+    teach = null;
+    noteRecorder?.lesson({ answer: 'cancelled', before });
+    showToast(message, 2500);
+    draw();
   }
 
   // Track unsaved changes on note edits
@@ -2405,6 +2484,7 @@
   }
 
   function handleBpmGapChange(bpmActuallyChanged = false, previousTimingRef = null) {
+    cancelTeaching();
     noteRecorder?.settle();   // the notes move onto the new grid: that's no correction
     showToast(`BPM ${bpmActuallyChanged ? 'changed to ' + bpm : 'grid updated'} — recalculating…`, 1200);
     bpmChanged = (bpm !== initialBpm || gapMs !== initialGap);
@@ -3320,6 +3400,41 @@
         ctx.fillStyle = '#ffffff';
         ctx.fillText(label, x - tw / 2, y);
       }
+      ctx.restore();
+    }
+
+    // ── The note being taught (solid frame and a tag, from T to T) and the note model's try (dashed) ──
+    const taught = teach && notes.find(n => n.id === teach.noteId);
+    if (taught) {
+      const y = pitchToY(taught.pitch);
+      ctx.save();
+      if (teach.onGrid) {
+        const x1 = beatToX(teach.onGrid.startBeat);
+        const x2 = beatToX(teach.onGrid.startBeat + teach.onGrid.duration);
+        ctx.fillStyle = 'rgba(206, 147, 216, 0.25)';
+        ctx.strokeStyle = '#ce93d8';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 3]);
+        const tryY = pitchToY(teach.onGrid.pitch ?? taught.pitch);
+        ctx.fillRect(x1, tryY - noteHeight / 2 - 5, x2 - x1, noteHeight + 10);
+        ctx.strokeRect(x1, tryY - noteHeight / 2 - 5, x2 - x1, noteHeight + 10);
+        ctx.setLineDash([]);
+      }
+      const x = beatToX(taught.startBeat);
+      ctx.strokeStyle = '#e040fb';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x - 2, y - noteHeight / 2 - 2, taught.duration * zoom + 4, noteHeight + 4);
+      ctx.font = 'bold 11px sans-serif';
+      const tag = '● REC';
+      const tagW = ctx.measureText(tag).width + 12;
+      const tagY = y - noteHeight / 2 - 27;
+      ctx.fillStyle = '#e040fb';
+      ctx.fillRect(x - 3, tagY, tagW, 17);
+      ctx.fillRect(x - 3, tagY + 17, 2, 9);
+      ctx.fillStyle = '#1a0a20';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tag, x + 3, tagY + 9);
       ctx.restore();
     }
 
@@ -7090,6 +7205,13 @@
       if (e.key.toLowerCase() === 'b' && !e.shiftKey) { e.preventDefault(); toggleVocalsFullMix(); return; }
     }
 
+    // T: teach the note model · while teaching: Enter = its try is right, Esc = stop (dev version, also while playing)
+    if (NOTE_LEARNING && !lineMode && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      if (e.key.toLowerCase() === 't') { e.preventDefault(); if (!e.repeat) { teach ? finishTeaching('shown') : startTeaching(); } return; }
+      if (teach && e.key === 'Enter') { e.preventDefault(); if (!e.repeat) finishTeaching('right'); return; }
+      if (teach && e.key === 'Escape') { e.preventDefault(); cancelTeaching(); return; }
+    }
+
     // Line by line is a preview: no editing. ←/→ go line by line (Shift: 1 s), Esc goes back to Page
     if (lineMode) {
       const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
@@ -10820,8 +10942,8 @@
       </div>
       {#if NOTE_LEARNING && noteLearningStatus}
         <span class="note-learning" class:failed={!noteLearningStatus.ok}
-          title={noteLearningStatus.ok ? 'Dev version: your note corrections in this song are recorded for the note model' : 'The backend did not save the last corrections. They are kept and sent again with the next one'}>
-          ● {noteLearningStatus.ok ? 'Learning' : 'Not saved'}: {noteLearningStatus.corrections} {noteLearningStatus.corrections === 1 ? 'correction' : 'corrections'}
+          title={noteLearningStatus.ok ? scoreTip(noteLearningStatus.teaching) : 'The backend did not save the last corrections. They are kept and sent again with the next one'}>
+          ● {noteLearningStatus.ok ? 'Learning' : 'Not saved'}: {noteLearningStatus.corrections} {noteLearningStatus.corrections === 1 ? 'correction' : 'corrections'}{scoreText(noteLearningStatus.teaching) ? ` · ${scoreText(noteLearningStatus.teaching)}` : ''}
         </span>
       {/if}
       <div id="metronome-wrapper" class:tool-hidden={!showMetronome}>
@@ -10842,6 +10964,12 @@
     <div class="note-tip" style="left: {noteTip.x}px; top: {noteTip.y}px">{noteTip.text}</div>
   {/if}
   <div class="canvas-container" on:mouseenter={() => canvasFocused = true} on:mouseleave={() => { canvasFocused = false; noteTip = null; }}>
+    {#if teach}
+      <div class="teach-panel">
+        <div><span class="teach-rec">● REC</span> <b>“{teach.before.syllable.trim()}”</b> {teach.text}</div>
+        {#if teach.onGrid}<div class="teach-keys"><kbd>Enter</kbd> right &nbsp; or correct the note, then <kbd>T</kbd> &nbsp; <kbd>Esc</kbd> stop</div>{/if}
+      </div>
+    {/if}
     <canvas
       bind:this={canvasEl}
       on:mousedown={handleMouseDown}
@@ -12670,6 +12798,15 @@
   #BPM-controls-wrapper .bpm-controls { border-left: none; }
 
   /* One of several (speed, sound): the buttons joined into one strip, the chosen one lit */
+  .teach-panel {
+    position: absolute; bottom: 34px; left: 50%; transform: translateX(-50%); z-index: 5; pointer-events: none;
+    background: rgba(24, 18, 34, 0.94); border: 1px solid #ce93d8; border-radius: 6px; padding: 6px 12px;
+    font-size: 0.8rem; color: #e8dff0; text-align: center; white-space: nowrap;
+  }
+  .teach-rec { color: #e040fb; font-weight: 700; margin-right: 4px; }
+  .teach-keys { margin-top: 4px; font-size: 0.72rem; color: #a99bb5; }
+  .teach-keys kbd { background: #2a2038; border: 1px solid #4a3b5c; border-radius: 3px; padding: 0 5px; color: #e8dff0; }
+
   .note-learning { font-size: 0.75rem; color: #81c784; white-space: nowrap; align-self: center; }
   .note-learning.failed { color: #ffb74d; }
 
