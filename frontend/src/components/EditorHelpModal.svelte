@@ -1,6 +1,88 @@
 <script>
   export let onClose = () => {};
 
+  // One shortcut per row: [keys, what it does]
+  const GROUPS = [
+    { label: 'Playback', rows: [
+      [['Space'], 'play / pause'],
+      [['←', '→'], 'seek 5 s'],
+      [['Shift+←→'], 'seek 1 s'],
+      [['L'], 'loop on / off'],
+      [['M'], 'mic on / off'],
+      [['Shift+M'], 'show / hide what you sang'],
+      [['V'], 'vocal trace on / off'],
+      [['Shift+V'], 'show / hide the vocal trace'],
+    ] },
+    { label: 'Sound', rows: [
+      [['6'], 'vocals only'],
+      [['7'], 'edited vocals'],
+      [['8'], 'full mix'],
+      [['B'], 'switch vocals ↔ full mix'],
+      [['9'], 'MIDI tones on / off'],
+      [['0'], 'metronome on / off'],
+    ] },
+    { label: 'Navigate', rows: [
+      [['Scroll'], 'pan left / right'],
+      [['Ctrl+Scroll'], 'zoom'],
+      [[',', '.'], 'previous / next position'],
+      [['Shift+,', 'Shift+.'], 'previous / next marker'],
+      [['⌘/Ctrl+F'], 'find a syllable (or 🔍)'],
+    ] },
+    { label: 'View', rows: [
+      [['1'], 'Page: jumps a page at the edge'],
+      [['2'], 'Scroll: the notes move, the playhead stays'],
+      [['3'], 'Line: one line at a time, as in the game'],
+    ] },
+    { label: 'Line view (3)', note: 'A preview: only the pitch can be changed. Page and Scroll use all the other shortcuts.', rows: [
+      [['←', '→'], 'line before / after'],
+      [['Shift+←→'], 'seek 1 s'],
+      [['Space'], 'play / pause'],
+      [['L'], 'loop this line'],
+      [['Click'], 'on the scrollbar: move the playhead, drag to scrub'],
+      [['Click'], 'on a note: hear its pitch'],
+      [['↑', '↓'], 'pitch of that note ±1 (Shift: ±12)'],
+      [['Esc', '1'], 'or double-click: back to editing'],
+    ] },
+    { label: 'Select', rows: [
+      [['Click'], 'select a note'],
+      [['Ctrl+Click'], 'select more notes'],
+      [['Ctrl+Drag'], 'select with a box'],
+      [['Tab'], 'next note'],
+      [['Shift+Tab'], 'previous note'],
+      [['Y'], 'select the note at the playhead'],
+      [['Esc'], 'deselect'],
+    ] },
+    { label: 'Edit note', rows: [
+      [['Drag'], 'move'],
+      [['Shift+Drag'], 'move in time only'],
+      [['↑', '↓'], 'pitch ±1 semitone'],
+      [['Ctrl+↑↓'], 'pitch ±1 octave'],
+      [['Option+←→'], 'extend to the next note'],
+      [['Shift+Option+←→'], 'move the border between notes'],
+      [['Ctrl+←→'], 'resize the right edge'],
+      [['Shift+Ctrl+←→'], 'resize the left edge'],
+      [['S'], 'split'],
+      [['Del'], 'delete'],
+      [['N'], 'new note at the cursor'],
+      [['P'], 'play its pitch'],
+      [['E'], 'edit the syllable'],
+    ] },
+    { label: 'Clipboard & Tools', rows: [
+      [['Ctrl+X/C/V'], 'cut / copy / paste'],
+      [['Ctrl+Z'], 'undo'],
+      [['Shift+Ctrl+Z'], 'redo'],
+      [['Ctrl+S'], 'save'],
+      [['Ctrl+G'], 'set GAP'],
+    ] },
+    { label: 'Duet', rows: [
+      [['D'], 'switch the singer you edit'],
+      [['Duet 🎤'], 'start a duet, rename or swap singers, back to solo'],
+      [['Right-click'], 'on a note: move, link, unlink, select a singer\'s notes'],
+      [['Right-click'], 'on a break: for both singers or only one'],
+      [['Both'], 'next to MIDI: tones for both singers or only yours'],
+    ] },
+  ];
+
   function handleKeydown(e) {
     if (e.key === 'Escape') onClose();
   }
@@ -27,10 +109,6 @@
             Normal note
           </div>
           <div class="legend-item">
-            <span class="swatch" style="background:#4fc3f744;border:2px solid #ff1744"></span>
-            ⚠ Probably a mistake: overlaps a note of the same singer, has a line break inside or no text. The ⚠ button goes through them
-          </div>
-          <div class="legend-item">
             <span class="swatch" style="background:#ffd70044;border:1px solid #ffd700"></span>
             Golden note (2× points)
           </div>
@@ -48,7 +126,7 @@
           </div>
           <div class="legend-item">
             <span class="swatch dot" style="background:#ef5350"></span>
-            Red dot = no trailing space (word continues)
+            Red dot = word continues (no space)
           </div>
           <div class="legend-item">
             <span class="swatch dot" style="background:#7ecbf7"></span>
@@ -66,6 +144,10 @@
             <span class="outline-swatch"></span>
             Yellow outline = selected note
           </div>
+          <div class="legend-item wide">
+            <span class="swatch" style="background:#4fc3f744;border:2px solid #ff1744"></span>
+            ⚠ Probably a mistake: overlaps a note of the same singer, has a line break inside or no text. The ⚠ button goes through them
+          </div>
         </div>
       </section>
 
@@ -74,90 +156,19 @@
       <!-- Shortcuts -->
       <section>
         <h3>Keyboard Shortcuts</h3>
-        <div class="shortcuts-grid">
-
-          <div class="shortcut-group">
-            <div class="group-label">Playback</div>
-            <div class="row"><kbd>Space</kbd> play / pause</div>
-            <div class="row"><kbd>←</kbd> <kbd>→</kbd> seek ±5s</div>
-            <div class="row"><kbd>Shift+←→</kbd> seek ±1s</div>
-            <div class="row"><kbd>L</kbd> toggle loop</div>
-            <div class="row"><kbd>M</kbd> mic &nbsp;·&nbsp; <kbd>Shift+M</kbd> trail</div>
-            <div class="row"><kbd>V</kbd> vocal trace &nbsp;·&nbsp; <kbd>Shift+V</kbd> show</div>
-          </div>
-
-          <div class="shortcut-group">
-            <div class="group-label">Navigate</div>
-            <div class="row"><kbd>Scroll</kbd> pan horizontally</div>
-            <div class="row"><kbd>Ctrl+Scroll</kbd> zoom</div>
-            <div class="row"><kbd>,</kbd> prev position</div>
-            <div class="row"><kbd>.</kbd> next position</div>
-            <div class="row"><kbd>Shift+,</kbd> prev marker</div>
-            <div class="row"><kbd>Shift+.</kbd> next marker</div>
-            <div class="row"><kbd>⌘/Ctrl+F</kbd> find syllable (or 🔍)</div>
-          </div>
-
-          <div class="shortcut-group">
-            <div class="group-label">View</div>
-            <div class="row"><kbd>1</kbd> Page: jumps a page at the edge</div>
-            <div class="row"><kbd>2</kbd> Scroll: the notes move, the playhead stays</div>
-            <div class="row"><kbd>3</kbd> Line: one line at a time, as in the game</div>
-            <div class="sub-rows">
-              <div class="row note">A preview: only the pitch can be changed (Page and Scroll use all the shortcuts here):</div>
-              <div class="row"><kbd>←</kbd> <kbd>→</kbd> line before / after</div>
-              <div class="row"><kbd>Shift+←→</kbd> seek ±1s</div>
-              <div class="row"><kbd>Space</kbd> play / pause &nbsp;·&nbsp; <kbd>L</kbd> loop this line</div>
-              <div class="row"><kbd>Click</kbd> or scrollbar: move the playhead &nbsp;·&nbsp; drag it to scrub</div>
-              <div class="row"><kbd>Click</kbd> a note: hear its pitch</div>
-              <div class="row"><kbd>↑</kbd> <kbd>↓</kbd> pitch of that note ±1 &nbsp;·&nbsp; <kbd>Shift</kbd> ±12</div>
-              <div class="row"><kbd>Esc</kbd> <kbd>1</kbd> or double-click: back to editing</div>
+        <div class="shortcut-columns">
+          {#each GROUPS as group}
+            <div class="shortcut-group">
+              <div class="group-label">{group.label}</div>
+              {#if group.note}<div class="group-note">{group.note}</div>{/if}
+              <div class="rows">
+                {#each group.rows as [keys, text]}
+                  <div class="keys">{#each keys as k}<kbd>{k}</kbd>{/each}</div>
+                  <div class="text">{text}</div>
+                {/each}
+              </div>
             </div>
-          </div>
-
-          <div class="shortcut-group">
-            <div class="group-label">Select</div>
-            <div class="row"><kbd>Click</kbd> select note</div>
-            <div class="row"><kbd>Ctrl+Click</kbd> multi-select</div>
-            <div class="row"><kbd>Ctrl+Drag</kbd> box select</div>
-            <div class="row"><kbd>Tab</kbd> next note</div>
-            <div class="row"><kbd>Shift+Tab</kbd> previous note</div>
-            <div class="row"><kbd>Esc</kbd> deselect</div>
-          </div>
-
-          <div class="shortcut-group">
-            <div class="group-label">Edit note</div>
-            <div class="row"><kbd>Drag</kbd> move</div>
-            <div class="row"><kbd>Shift+Drag</kbd> move X only</div>
-            <div class="row"><kbd>↑</kbd> <kbd>↓</kbd> pitch ±1 semitone</div>
-            <div class="row"><kbd>Ctrl+↑↓</kbd> pitch ±1 octave</div>
-            <div class="row"><kbd>Option+←→</kbd> extend to adjacent</div>
-            <div class="row"><kbd>Shift+Option+←→</kbd> move boundary</div>
-            <div class="row"><kbd>Ctrl+←→</kbd> resize right edge</div>
-            <div class="row"><kbd>Shift+Ctrl+←→</kbd> resize left edge</div>
-            <div class="row"><kbd>S</kbd> split &nbsp;·&nbsp; <kbd>Del</kbd> delete</div>
-            <div class="row"><kbd>N</kbd> new note at cursor &nbsp;·&nbsp; <kbd>Y</kbd> select at playhead</div>
-            <div class="row"><kbd>P</kbd> play pitch &nbsp;·&nbsp; <kbd>E</kbd> edit syllable</div>
-          </div>
-
-          <div class="shortcut-group">
-            <div class="group-label">Clipboard &amp; Tools</div>
-            <div class="row"><kbd>Ctrl+X/C/V</kbd> cut / copy / paste</div>
-            <div class="row"><kbd>Ctrl+Z</kbd> undo</div>
-            <div class="row"><kbd>Shift+Ctrl+Z</kbd> redo</div>
-            <div class="row"><kbd>Ctrl+S</kbd> save</div>
-            <div class="row"><kbd>Ctrl+G</kbd> set GAP</div>
-            <div class="row"><kbd>9</kbd> MIDI &nbsp;·&nbsp; <kbd>0</kbd> metronome</div>
-          </div>
-
-          <div class="shortcut-group">
-            <div class="group-label">Duet</div>
-            <div class="row"><kbd>D</kbd> switch the singer you edit</div>
-            <div class="row"><kbd>Duet 🎤</kbd> start a duet, rename or swap singers, back to solo</div>
-            <div class="row"><kbd>Right-click note</kbd> move, link, unlink, select a singer's notes</div>
-            <div class="row"><kbd>Right-click break</kbd> for both singers or only one</div>
-            <div class="row"><kbd>Both</kbd> next to MIDI: tones for both singers or only yours</div>
-          </div>
-
+          {/each}
         </div>
       </section>
 
@@ -180,7 +191,7 @@
     background: #0f1420;
     border: 1px solid #2a3040;
     border-radius: 10px;
-    width: min(900px, 95vw);
+    width: min(1080px, 95vw);
     max-height: 85vh;
     display: flex;
     flex-direction: column;
@@ -232,10 +243,11 @@
 
   /* Legend */
   .legend-grid {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 24px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 8px 20px;
   }
+  .legend-item.wide { grid-column: 1 / -1; }
 
   .legend-item {
     display: flex;
@@ -273,16 +285,19 @@
     background: #1e2433;
   }
 
-  /* Shortcuts */
-  .shortcuts-grid {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 16px 28px;
+  /* Shortcuts: cards that fill the columns evenly */
+  .shortcut-columns {
+    column-width: 290px;
+    column-gap: 14px;
   }
 
   .shortcut-group {
-    min-width: 200px;
-    flex: 1;
+    break-inside: avoid;
+    margin-bottom: 14px;
+    background: #131927;
+    border: 1px solid #1f2738;
+    border-radius: 8px;
+    padding: 10px 12px 11px;
   }
 
   .group-label {
@@ -290,29 +305,36 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: #607d8b;
-    margin-bottom: 6px;
+    color: #4fc3f7;
+    margin-bottom: 8px;
   }
 
-  .sub-rows {
-    margin: 2px 0 0 10px;
-    padding-left: 8px;
-    border-left: 2px solid #2e3a44;
-  }
-
-  .row.note {
-    display: block;
+  .group-note {
+    font-size: 0.72rem;
     font-style: italic;
+    color: #6b7a86;
+    margin: -3px 0 8px;
+    line-height: 1.4;
   }
 
-  .row {
-    font-size: 0.76rem;
-    color: #7a8a96;
-    margin-bottom: 3px;
+  /* keys on the left, all starting at the same line; the text on the right */
+  .rows {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 5px 10px;
+    align-items: baseline;
+  }
+
+  .keys {
     display: flex;
-    align-items: center;
     gap: 3px;
-    flex-wrap: wrap;
+    white-space: nowrap;
+  }
+
+  .text {
+    font-size: 0.76rem;
+    color: #8a98a4;
+    line-height: 1.4;
   }
 
   kbd {

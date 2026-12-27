@@ -45,7 +45,12 @@ jobs:
         with:
           node-version: '22'
 
-      # The chart reader/writer and duet logic (src/lib/*.test.js): Node's own test runner, no packages
+      # The song reader/writer, duet and editor logic (src/lib/*.test.js) with Node's own test runner.
+      # Some of the tested files load app packages (the save dialog), so they are installed first
+      - name: Install packages
+        working-directory: frontend
+        run: npm ci
+
       - name: Run tests
         working-directory: frontend
         run: npm test

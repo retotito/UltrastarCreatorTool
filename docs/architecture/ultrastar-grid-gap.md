@@ -57,7 +57,12 @@ and `#VIDEOGAP`. The editor's "Set GAP / Set Start" below is about beat 0, not `
 
 `format_for_download` makes the `.txt` of the ZIP and the single download (one function, so they are the same file):
 UTF-8 without BOM, CRLF (USDB reads a file with only LF as one long line), no blank lines, pitches relative to C4, USDB's
-header order, values trimmed, only known headers. Inside the app charts are read with LF; an imported file's line endings are
+header order, values trimmed, only known headers. The last header is `#USCT:<version>`, the app version that saved the file
+(`services/app_version.py`: passed by the desktop shell, else read from `tauri.conf.json`, so a release needs no other change).
+The stored `.txt` gets it too when a song is opened or saved (`_update_txt_asset_headers`); a newer version in the file stays
+(`usct_value`).
+An imported song keeps its `#CREATOR` (the old default "Ultrastar Creator Tool" counts as none); a song without one, new or
+imported, gets the name the user gave before (Edit Song, kept in the app as `creatorName`), else none. Inside the app charts are read with LF; an imported file's line endings are
 normalised, since writing CRLF text as CRLF again gives `\r\r\n`, which is read as blank lines.
 
 Note texts: "If the text is not followed by a space, the next text will be directly attached" (USDB Syncer's format

@@ -88,6 +88,8 @@ in a duet song). Not hideable: Play, the time, audio source and volume, MIDI, BP
 | **Space** | Play/pause playback |
 | **L** | Toggle loop on/off |
 | **M** | Toggle mic sing-along |
+| **6** / **7** / **8** | Hear the vocals / the edited vocals / the full mix (also while playing) |
+| **B** | Switch between the vocals and the full mix (from the edited vocals: to the full mix) |
 | **9** | Toggle MIDI playback |
 | **0** | Toggle metronome |
 | **Escape** | Cancel operation, clear selection, or clear loop |
@@ -101,4 +103,5 @@ in a duet song). Not hideable: Play, the time, audio source and volume, MIDI, BP
 | **→** | Seek forward 5 seconds (1 second with Shift) |
 | **L** | Toggle loop |
 | **M** | Toggle mic |
+| **6** / **7** / **8**, **B** | Change what you hear; it keeps playing from the same spot |
 | **Escape** | Clear loop |

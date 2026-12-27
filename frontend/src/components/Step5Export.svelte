@@ -61,6 +61,7 @@
   let editYear = '';
   let editEdition = '';
   let editCreator = '';
+  let loadedCreator = '';    // the song's creator as loaded: a changed one becomes the name for new songs
   let editVocals = '';
   let editInstrumental = '';
   let hasEditedVocals = false;
@@ -164,10 +165,15 @@
       if (meta?.genre) editGenre = meta.genre;
       if (meta?.year) editYear = meta.year;
       if (meta?.edition) editEdition = meta.edition;
-      if (meta?.creator) editCreator = meta.creator;
-      else if (!editCreator) editCreator = 'Ultrastar Creator Tool';
+      editCreator = loadedCreator = meta?.creator || '';
       if (meta?.vocals_header != null) editVocals = meta.vocals_header;
       if (meta?.instrumental_header != null) editInstrumental = meta.instrumental_header;
+      // A song without a creator (new, or imported without one) gets the name the user gave as creator before
+      const savedCreator = readCreatorName();
+      if (meta && !meta.creator && savedCreator) {
+        editCreator = loadedCreator = savedCreator;
+        await saveAssetsMeta($sessionId, videoFilename.trim(), videoGap, youtubeUrl.trim(), editGenre.trim(), editYear.trim(), editEdition.trim(), editCreator, editVocals.trim(), editInstrumental.trim());
+      }
     } catch (_) {}
 
     if (editedVocalsProbeSession !== $sessionId) {
@@ -461,6 +467,18 @@
   let lastExportFolder = '';
   try { lastExportFolder = localStorage.getItem(EXPORT_FOLDER_KEY) || ''; } catch { /* no storage: start at the default */ }
 
+  // The creator's name (#CREATOR) for new songs: the last one the user typed in Edit Song
+  const CREATOR_NAME_KEY = 'creatorName';
+  function readCreatorName() {
+    try { return localStorage.getItem(CREATOR_NAME_KEY) || ''; } catch { return ''; }
+  }
+  function rememberCreatorName(name) {
+    try {
+      if (name) localStorage.setItem(CREATOR_NAME_KEY, name);
+      else localStorage.removeItem(CREATOR_NAME_KEY);
+    } catch { /* no storage: new songs start without a creator */ }
+  }
+
   function rememberExportFolder(folder) {
     lastExportFolder = folder;
     try { localStorage.setItem(EXPORT_FOLDER_KEY, folder); } catch { /* the choice lasts until the app closes */ }
@@ -648,6 +666,7 @@
   async function saveMetadata() {
     saving = true;
     try {
+      if (editCreator.trim() !== loadedCreator) rememberCreatorName(editCreator.trim());
       const second = editLanguage2 && editLanguage2 !== editLanguage ? editLanguage2 : '';
       const saved = await updateMetadata($sessionId, editArtist.trim(), editTitle.trim(), editLanguage || undefined, second);
       lyricsData.update(d => ({ ...d, artist: editArtist.trim(), title: editTitle.trim(),
@@ -666,6 +685,7 @@
         editVocals.trim(),
         editInstrumental.trim()
       );
+      loadedCreator = editCreator.trim();
       await refreshVideoMeta();
       showEditPopup = false;
     } catch (e) {
@@ -1290,7 +1310,7 @@
         </div>
         <div class="modal-field">
           <label for="edit-creator">Creator</label>
-          <input id="edit-creator" type="text" bind:value={editCreator} placeholder="e.g. Ultrastar Creator Tool" />
+          <input id="edit-creator" type="text" bind:value={editCreator} placeholder="Your name or nickname" />
         </div>
         <div class="modal-actions">
           <button class="btn btn-secondary" on:click={() => showEditPopup = false}>Cancel</button>
