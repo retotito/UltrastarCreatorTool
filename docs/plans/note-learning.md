@@ -158,6 +158,13 @@ without T are lessons that count half.
   to 0.6 s before the pipeline's end. Added: how long the note has been fading, how long it sounds different from its
   beginning, and a reach of 0.9 s. With it, the second song's ends are 37 of 41, still knowing only the first song. The
   other way round (knowing only the 42 French notes) it cuts too much: 30 of 80, untouched 32.
+- **Third song** (2026-12-28, Jamaican Patois, 36 notes; 160 notes in all). Each song tried by a model that knew only the
+  other two: start 114 of 160 (untouched 71), end 87 of 157 (untouched 69).
+- **Letters after the vowel:** the maintainer ends a note with its vowel and cuts off an r, l, n or m sung after it (cut in
+  46 of 57 such notes, 18 of 57 that end in a vowel). Added: whether such a letter follows the last vowel, and how much
+  the high part of the voice (above ~1.3 kHz) falls away, which shows where the vowel turns into it. Ends: 92 of 157 on songs it
+  doesn't know, 103 when it also knows the song's other notes (99 before). Start and end both right: 77 of 157
+  (untouched 35). Still weak: long held notes, which it tends to cut too early in a song it doesn't know.
 - **Pitch:** what is sung, when that is very clear and lasts at least 60 ms, else the pitch the pipeline gave the note. On
   the 124 notes the pipeline's pitch was right 114 times, the pitch curve alone only 86 times; the combination 113.
 - **Still missing** from the steps below: R (try again), playing its try, the repeat try after showing, and the

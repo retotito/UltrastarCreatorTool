@@ -10,6 +10,7 @@ all lessons keep the pitch, so learning from them only teaches it never to move 
 
 import json
 import os
+import re
 from typing import Optional
 
 import numpy as np
@@ -24,11 +25,12 @@ SILENT_WEIGHT = 0.5                     # a correction recorded without T counts
 
 FEATURES = ("earlier", "later", "far", "louder", "softer", "vowel_after", "vowel_before", "to_vowel", "from_vowel",
             "voiced_after", "voiced_before", "sound_change", "loud_after", "loud_before", "short", "long",
-            "fading", "other_sound")
+            "fading", "other_sound", "soft_move", "soft_fading", "soft_other_sound", "tilde_move", "duller")
 _START = dict(earlier=-1.2, later=-0.8, far=-0.5, louder=0.8, to_vowel=0.8, vowel_after=0.5, voiced_after=0.8,
               sound_change=0.5, loud_after=0.5)
 _END = dict(earlier=-0.8, later=-1.2, far=-0.5, softer=0.8, from_vowel=0.8, vowel_before=0.5, voiced_before=0.8,
-            sound_change=0.5, loud_before=0.5, fading=-1.0, other_sound=-0.5)
+            sound_change=0.5, loud_before=0.5, fading=-1.0, other_sound=-0.5, soft_move=-0.5,
+            soft_other_sound=-0.5, duller=1.0)
 START_RULE = np.array([_START.get(name, 0.0) for name in FEATURES])
 END_RULE = np.array([_END.get(name, 0.0) for name in FEATURES])
 
@@ -49,6 +51,7 @@ class Sound:
         self.midi = np.where(f0 > 0, 69 + 12 * np.log2(np.maximum(f0, 1) / 440), np.nan)
         mel = np.maximum(mel, -90)
         self.vowel = np.clip((mel[:, 3:25].mean(1) - mel[:, 45:].mean(1)) / 20, -2, 2)   # low against high: a vowel is > 0
+        self.bright = mel[:, 26:].mean(1)      # above ~1.3 kHz: it falls away where a vowel turns into an r, l, n or m
         self.shape = mel - mel.mean(1, keepdims=True)                                    # the colour, without loudness
         self.steps = len(mel)
         self._sums = {}
@@ -62,6 +65,18 @@ class Sound:
         first, last = np.clip(first, 0, self.steps), np.clip(last, 0, self.steps)
         width = np.maximum(last - first, 1).reshape((-1,) + (1,) * (curve.ndim - 1))
         return (total[last] - total[first]) / width
+
+
+VOWELS = "aeiouyàáâäãåæèéêëìíîïòóôöõøœùúûüÿý"
+
+
+def ends_softly(syllable: str) -> bool:
+    """Whether an r, l, n or m follows the syllable's last vowel ("run", "gir", "vole", "child"). They can be sung on
+    like the vowel, but the maintainer's note ends with the vowel. A silent e at the end is not that vowel."""
+    letters = re.sub(r"[\W\d_]", "", str(syllable or "").lower())
+    silent_e = re.match(rf"(.*[{VOWELS}][^{VOWELS}]+)es?$", letters)
+    after = re.search(rf"[{VOWELS}]([^{VOWELS}]*)$", silent_e[1] if silent_e else letters)
+    return bool(after and after[1][:1] in tuple("rlnm"))
 
 
 def candidates(sound: Sound, now: float, other: float, side: str, limits=(None, None)) -> np.ndarray:
@@ -93,7 +108,8 @@ def _inside(sound: Sound, start: float, at: np.ndarray) -> tuple:
     return tuple(np.concatenate([[0], np.cumsum(c)])[upto] / 10 for c in (fade, other))
 
 
-def features(sound: Sound, times: np.ndarray, now: float, other: float, side: str) -> np.ndarray:
+def features(sound: Sound, times: np.ndarray, now: float, other: float, side: str,
+             syllable: str = "") -> np.ndarray:
     """What the score is made of, per candidate moment: (moments, FEATURES)."""
     at = np.round(times / HOP_SEC).astype(int)
     before, after = (at - SPAN, at), (at, at + SPAN)
@@ -101,18 +117,24 @@ def features(sound: Sound, times: np.ndarray, now: float, other: float, side: st
     near = int(round(now / HOP_SEC))
     level = float(np.max(sound.loud[max(0, near - 40):near + 41], initial=-60))
     fading, other_sound = _inside(sound, other, at) if side == "end" else (np.zeros(len(at)), np.zeros(len(at)))
+    here = sound.window(sound.bright, at - 5, at + 1)
+    duller = np.clip((here - sound.window(sound.bright, at + 4, at + 11)) / 10, -1, 2) * (side == "end")
     move = (times - now) / 0.1
     loud = [np.clip((mean(sound.loud, s) - level) / 10, -3, 0) for s in (before, after)]
     vowel = [mean(sound.vowel, s) for s in (before, after)]
     voiced = [mean(sound.voiced, s) for s in (before, after)]
     change = np.abs(mean(sound.shape, after) - mean(sound.shape, before)).mean(1) / 5
+    soft = float(side == "end" and ends_softly(syllable))
+    tilde = float(side == "end" and str(syllable or "").strip().startswith("~"))
+    moved = np.sign(move) * np.log1p(np.abs(move))
     length = np.log2(np.maximum(np.abs(other - times), MIN_LENGTH_SEC) / 0.12)
     return np.stack([
         np.maximum(-move, 0), np.maximum(move, 0), np.minimum(np.abs(move) ** 2 / 4, 2 + np.abs(move) / 4),
         np.maximum(loud[1] - loud[0], 0), np.maximum(loud[0] - loud[1], 0), vowel[1], vowel[0],
         np.maximum(vowel[1] - vowel[0], 0), np.maximum(vowel[0] - vowel[1], 0), voiced[1], voiced[0], change,
         loud[1], loud[0], np.maximum(-length, 0), np.maximum(length, 0),
-        fading, other_sound], axis=1)
+        fading, other_sound, soft * moved, soft * fading, soft * other_sound, tilde * moved,
+        duller], axis=1)
 
 
 def pitch_features(sound: Sound, start: float, end: float, now: int) -> tuple:
@@ -282,7 +304,7 @@ def examples_of(sound: Sound, lesson: dict) -> dict:
         times = candidates(sound, before[side], other, side, _limits(before, beside, side))
         curve = answer_curve(times, after[side])
         if curve is not None:
-            out[side] = (features(sound, times, before[side], other, side), curve, lesson["weight"])
+            out[side] = (features(sound, times, before[side], other, side, before.get("syllable")), curve, lesson["weight"])
     return out
 
 
@@ -290,7 +312,10 @@ REASONS = {
     "start": {"to_vowel": "the vowel begins there", "vowel_after": "the vowel begins there",
               "louder": "the voice comes in there", "loud_after": "the voice comes in there",
               "voiced_after": "the singing begins there", "sound_change": "the sound changes there"},
-    "end": {"fading": "the voice fades from there", "other_sound": "the vowel ends there", "from_vowel": "the vowel ends there", "vowel_before": "the vowel ends there",
+    "end": {"soft_move": "the vowel ends there, before the r, l, n or m",
+            "soft_other_sound": "the vowel ends there, before the r, l, n or m", "soft_fading": "the voice fades from there",
+            "duller": "the vowel ends there",
+            "fading": "the voice fades from there", "other_sound": "the vowel ends there", "from_vowel": "the vowel ends there", "vowel_before": "the vowel ends there",
             "softer": "the voice gets quieter there", "loud_before": "the voice gets quieter there",
             "voiced_before": "the singing stops there", "sound_change": "the sound changes there"},
 }
@@ -311,7 +336,7 @@ class NoteModel:
 
     def _best(self, sound, note, other, side, beside):
         times = candidates(sound, note[side], other, side, _limits(note, beside, side))
-        x = features(sound, times, note[side], other, side)
+        x = features(sound, times, note[side], other, side, note.get("syllable"))
         p = chances(x, self.weights[side])
         best = int(np.argmax(p))
         stay = int(np.argmin(np.abs(times - note[side])))

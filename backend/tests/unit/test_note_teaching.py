@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from services.note_teaching import NoteModel, Sound, Teacher, examples_of, lessons_from_events, score, summarize
+from services.note_teaching import NoteModel, Sound, Teacher, ends_softly, examples_of, lessons_from_events, score, summarize
 
 GRID = {"bpm": 600, "gapMs": 0}      # one beat = 25 ms
 
@@ -51,6 +51,24 @@ def test_it_learns_the_maintainers_way():
     assert off(NoteModel()) > 0.05
     assert off(model) < off(NoteModel())
     assert model.propose(sound, before[22])["start"]["time"] == pytest.approx(SUNG[22][0], abs=0.021)
+
+
+def test_letters_after_the_vowel():
+    assert all(map(ends_softly, ["run. ", "gir", "moun", "cool ", "soir ", "vole ", "child, ", "worl", "fire ", "seems"]))
+    assert not any(map(ends_softly, ["the ", "you", "lie ", "no", "is ", "watch", "rez ", "wake ", "~ ", "", None, "je "]))
+
+
+def test_taught_it_cuts_off_a_sung_on_n_where_the_vowel_ends():
+    frames, vowel = song(SUNG), [0.12 + 0.02 * (i % 5) for i in range(len(SUNG))]
+    for (start, end), v in zip(SUNG, vowel):                          # a bright vowel, then a hummed n, just as loud
+        a, b, n = round(start * 100), round(end * 100), round((start + v) * 100)
+        frames["mel_db"][a:n, 25:], frames["mel_db"][n:b, 25:] = -35, -55
+    sound = Sound(frames)
+    run = [{**note(i, s, e), "syllable": "run "} for i, (s, e) in enumerate(SUNG)]
+    lessons = [{"before": r, "after": {**r, "end": r["start"] + v}, "weight": 1.0} for r, v in zip(run, vowel)]
+    model = NoteModel.learn([examples_of(sound, l) for l in lessons[:20]])
+    for r, v in zip(run[20:], vowel[20:]):
+        assert model.propose(sound, r)["end"]["time"] == pytest.approx(r["start"] + v, abs=0.021)
 
 
 def test_taught_it_cuts_a_long_fading_end_where_the_fading_begins():
